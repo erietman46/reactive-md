@@ -52,7 +52,7 @@ submit_next() {  # submit_next PHASE ATTEMPT AFTER_JOB [ROUND]
 # the repository (scratch is cleaned): the person commits them
 finish() {
     python3 pipeline/stage1.py collect || { log "collect failed"; exit 1; }
-    python3 pipeline/stage1.py gate | tee "$PATCHY_RUNS/stage1/gate_evaluation.txt"
+    python3 pipeline/stage1.py gate --density-policy common | tee "$PATCHY_RUNS/stage1/gate_evaluation.txt"
     local res="$REPO/pipeline/results/stage1" f
     mkdir -p "$res/figures"
     for f in report.md summary.json verification.json gate_evaluation.txt validation_report.md validation.json \
@@ -60,7 +60,7 @@ finish() {
         [ -f "$PATCHY_RUNS/stage1/$f" ] && cp "$PATCHY_RUNS/stage1/$f" "$res/"
     done
     cp "$PATCHY_RUNS"/stage1/figures/*.png "$PATCHY_RUNS"/stage1/figures/*.csv "$res/figures/" 2> /dev/null || true
-    log "$1: review pipeline/results/stage1/validation_report.md, commit pipeline/results/stage1; approve with ./full.sh gate-s1 --write"
+    log "$1: review pipeline/results/stage1/validation_report.md, commit pipeline/results/stage1; approve with ./full.sh gate-s1 --density-policy common --write"
 }
 
 # round R of the MC extension: submit its array and the check job, or finish

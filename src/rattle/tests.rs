@@ -662,3 +662,58 @@ fn an_extended_monte_carlo_production_equals_a_longer_run() {
     assert!(super::mc::run_mc(&cfg(900, 6), &short, &stop).is_err());
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn a_longer_last_md_stage_extends_a_completed_run_exactly() {
+    // A finished MD run whose last stage is lengthened continues from its
+    // checkpoint (the open bond events were not censored in it): series,
+    // events and final state equal those of a run planned that long. Any
+    // other change of the configuration is refused.
+    let base = std::env::temp_dir().join(format!("rattle_md_extend_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let cfg = |prod: f64, seed: u64| -> super::config::RunConfig {
+        serde_json::from_value(serde_json::json!({
+            "id": "ext", "model_id": "D3_dW6.5",
+            "model": {"eps_b": 9.236_929_430_277_716, "u_h": -0.592_168_878_365_363_8, "r_b": 0.6, "r_h": 0.85,
+                      "r_c": 2.5, "theta_in_deg": 24.0, "theta_out_deg": 30.0},
+            "mechanics": {"m_a": 0.5, "m_b": 0.5, "l": 1.0}, "n": 64, "density": 0.05, "temperature": 1.0,
+            "seed": seed, "dt": 0.0002, "skin": 0.3, "init": {"from": "lattice"},
+            "stages": [
+                {"name": "prep", "kind": {"type": "langevin", "gamma": 1.0}, "time": 1.0, "sample": false,
+                 "rescale_at_start": false},
+                {"name": "prod", "kind": {"type": "nve"}, "time": prod, "sample": true, "rescale_at_start": false}],
+            "sampling": {"bond_cutoffs": [0.835_774_741_120_062, 0.9], "primary": 0, "thermo_every": 50,
+                         "currents_every": 5, "series_every": 4, "bonds_every": 50, "kinetics_every": 5,
+                         "structure_every": 500, "diffusion_every": 100},
+            "checkpoint": {"every_steps": 2_000_000, "every_seconds": 0.0, "max_wall_seconds": 0.0}
+        }))
+        .unwrap()
+    };
+    let stop = crate::simulation::status::Stop::new();
+    let (short, long) = (base.join("short"), base.join("long"));
+    assert_eq!(super::run::run_md(&cfg(2.0, 5), &short, &stop).unwrap(), 0);
+    assert_eq!(
+        super::run::run_md(&cfg(5.0, 5), &short, &stop).unwrap(),
+        0,
+        "extension"
+    );
+    assert_eq!(super::run::run_md(&cfg(5.0, 5), &long, &stop).unwrap(), 0);
+    for f in [
+        "thermo.bin",
+        "currents.bin",
+        "bonds.bin",
+        "events.bin",
+        "state.json",
+    ] {
+        let (a, b) = (
+            std::fs::read(short.join(f)).unwrap(),
+            std::fs::read(long.join(f)).unwrap(),
+        );
+        assert!(a == b, "{f} differs");
+        assert!(!a.is_empty() || f == "events.bin", "{f} is empty");
+    }
+    // a shorter last stage or another seed is not an extension
+    assert!(super::run::run_md(&cfg(4.0, 5), &short, &stop).is_err());
+    assert!(super::run::run_md(&cfg(6.0, 6), &short, &stop).is_err());
+    let _ = std::fs::remove_dir_all(&base);
+}

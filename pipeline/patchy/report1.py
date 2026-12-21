@@ -44,10 +44,17 @@ CHANGES = [
     ("2026-12-21", "Runs with n_eff >= 200 but no blocking plateau, halves differing or error estimates "
      "disagreeing: rejected", "Unchanged criteria; such runs are extended (production doubled) by extend-mc",
      "More sampling, not a relaxed test."),
-    ("2026-12-21", "Production density: the densest accepted dilute state per family",
-     "Option --density-policy common: one density accepted as dilute in every family; per-family stays the default",
-     "D4 cannot be dilute within 5 % at rho* = 0.01 (second virial: Z/Z_ideal - 1 = -4.9 %); the choice of one "
-     "density for all families is the user's."),
+    ("2026-12-21", "Production density: the densest accepted dilute state per family (0.01, else 0.005)",
+     "Common production density rho* = 0.005 for all 12 models (--density-policy common, the default); 0.01 and "
+     "0.02 only as optional finite-density sensitivity studies",
+     "Decision of the investigator: transport is compared across barriers and well depths at one density, so "
+     "density is not a confounding variable (D4 cannot be dilute within 5 % at 0.01: Z/Z_ideal - 1 = -4.9 % by "
+     "the second-virial theory)."),
+    ("2026-12-21", "Replicas planned for a pooled error of 0.005 per state", "Unchanged, and a state in a "
+     "barrier pair not yet shown equivalent gets the error that gives the pair ~80 % power to be shown equivalent "
+     "within the unchanged margin if its true difference equals the observed one (stage1.py matching_targets)",
+     "Planning of the sampling only (D4 at rho* = 0.005: dW7-dW8 inconclusive with 4 replicas); the margin, "
+     "the test and the inflation of the block errors are unchanged."),
     ("2026-12-20", "Time step: largest common dt passing numerics.CRITERIA", "Unchanged criteria; dt* = 5e-5 kept",
      "dt* = 1e-4 fails deterministic few-body energy criteria in every family (see below)."),
 ]
@@ -207,7 +214,17 @@ def markdown(g, legacy=None, summary=None):
           "and the transport analysis carries the density of each state."]
 
     # ---- recommendation
-    L += ["", "## 8. Production density and system size", "", "| family | density | N | size validated | note | "
+    pol = g.get("density_policy", "per-family")
+    if pol == "common":
+        intro = [f"Density policy **common**: rho* = {g.get('production_density')} is the production density of "
+                 "all 12 models (D2, D3, D4 at every barrier), so that transport properties are compared across "
+                 "barrier heights and well depths without density as a confounding variable. Stage 2 requires "
+                 "every family to be accepted at this density; rho* = 0.01 and 0.02 are optional finite-density "
+                 "sensitivity studies, listed below when their state points pass every check but the dilute gas.",
+                 ""]
+    else:
+        intro = ["Density policy **per-family**: the densest accepted dilute state point of each family.", ""]
+    L += ["", "## 8. Production density and system size", ""] + intro + ["| family | density | N | size validated | note | "
           "sensitivity densities |", "|---|---|---|---|---|---|"]
     for fam, r in g["recommendation"].items():
         L.append(f"| {fam} | {r['density'] if r['density'] is not None else '-'} | {r['N'] or '-'} | "

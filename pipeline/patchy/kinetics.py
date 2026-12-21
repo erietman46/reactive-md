@@ -184,7 +184,8 @@ def stable_from_counts(c, rho_M=None):
         row["K_kin"] = kf / kb if kb and kb == kb and kb > 0 else float("nan")
         row["K_eq"] = V * (r["B"] / r["T"]) / r["nmm_mean"] if r["nmm_mean"] > 0 else float("nan")
         if rho_M is not None and kf == kf and kb == kb:
-            row["tau_chem"] = 1.0 / (kb + 4 * kf * rho_M)
+            rate = kb + 4 * kf * rho_M
+            row["tau_chem"] = 1.0 / rate if rate > 0 else float("inf")  # no events at all: unbounded
         rows.append(row)
     # plateau: no excess young dissociations beyond L. The dissociations at
     # ages in [L, L') are nested in n_d(L); under a plateau they are Poisson

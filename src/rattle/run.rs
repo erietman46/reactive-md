@@ -103,6 +103,11 @@ pub struct Checkpoint {
     pub wall_seconds: f64,
     /// Number of run segments (restarts + 1).
     pub segments: u32,
+    /// The checkpoint holds the accumulators before the open bond events were
+    /// censored at the end of the run, so a longer last stage can continue it
+    /// (false for checkpoints of completed runs written before 2026-12-21).
+    #[serde(default)]
+    pub extendable: bool,
 }
 
 /// The production accumulators.
@@ -302,7 +307,26 @@ pub fn run_md(cfg: &RunConfig, dir: &Path, stop: &Stop) -> Result<i32, String> {
         let mut c: Checkpoint =
             read_json(&ckpt_path).map_err(|e| format!("{}: {e}", ckpt_path.display()))?;
         if c.config != *cfg {
-            return Err("the checkpoint was written with a different configuration".into());
+            if !is_extension(&c.config, cfg) {
+                return Err("the checkpoint was written with a different configuration".into());
+            }
+            let last = c.config.stages.len() - 1;
+            if c.stage > last {
+                // a completed run: continue its last stage where it ended
+                if !c.extendable {
+                    return Err(
+                        "the checkpoint of this completed run holds censored kinetics: it cannot be extended"
+                            .into(),
+                    );
+                }
+                c.stage = last;
+                c.stage_step = (c.config.stages[last].time / c.config.dt).round() as u64;
+            }
+            eprintln!(
+                "extension: last stage {} -> {}",
+                c.config.stages[last].time, cfg.stages[last].time
+            );
+            c.config = cfg.clone();
         }
         c.segments += 1;
         eprintln!("restart from step {} (t = {})", c.state.step, c.state.time);
@@ -322,6 +346,7 @@ pub fn run_md(cfg: &RunConfig, dir: &Path, stop: &Stop) -> Result<i32, String> {
             acc,
             wall_seconds: 0.0,
             segments: 1,
+            extendable: true,
         }
     };
     write_json_atomic(&dir.join("config.json"), &cfg).map_err(|e| e.to_string())?;
@@ -643,16 +668,28 @@ pub fn run_md(cfg: &RunConfig, dir: &Path, stop: &Stop) -> Result<i32, String> {
     ck.wall_seconds = wall0 + started.elapsed().as_secs_f64();
     match exit {
         0 => {
-            ck.acc.kinetics.censor_open(ck.state.time, ck.state.len());
-            for row in ck.acc.kinetics.pending.drain(..) {
-                events.push(&row).map_err(io)?;
-            }
+            // The checkpoint keeps the bond events still open (uncensored),
+            // and the events series its row count before the censored rows:
+            // a longer last stage then continues the run exactly as if it had
+            // been planned (is_extension). The results and the events series
+            // of the finished run carry the open events as right-censored.
+            ck.extendable = true;
             save(
                 dir,
                 &mut ck,
                 [&mut thermo, &mut cur, &mut bseries, &mut events],
                 &list,
             )?;
+            let mut fin = ck.clone();
+            fin.acc
+                .kinetics
+                .censor_open(fin.state.time, fin.state.len());
+            for row in fin.acc.kinetics.pending.drain(..) {
+                events.push(&row).map_err(io)?;
+            }
+            events.flush().map_err(io)?;
+            fin.rows[3] = events.rows();
+            write_results(dir, &fin).map_err(io)?;
             write_json_atomic(&dir.join("state.json"), &ck.state).map_err(io)?;
             write_status(dir, "completed", "", &ck.state, ck.stage, ck.wall_seconds);
         }
@@ -686,6 +723,21 @@ pub fn run_md(cfg: &RunConfig, dir: &Path, stop: &Stop) -> Result<i32, String> {
         }
     }
     Ok(exit)
+}
+
+/// `new` lengthens the last stage of `old` and changes nothing else.
+fn is_extension(old: &RunConfig, new: &RunConfig) -> bool {
+    let (Some(a), Some(b)) = (old.stages.last(), new.stages.last()) else {
+        return false;
+    };
+    if old.stages.len() != new.stages.len() || b.time < a.time {
+        return false;
+    }
+    let mut same = old.clone();
+    if let Some(s) = same.stages.last_mut() {
+        s.time = b.time;
+    }
+    same == *new
 }
 
 fn str_refs(v: &[String]) -> Vec<&str> {

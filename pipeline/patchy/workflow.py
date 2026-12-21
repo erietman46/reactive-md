@@ -357,8 +357,10 @@ def bench_seconds_per_step(n, rho, detail_fraction=0.1):
             b = json.load(f)
         rows = b.get("rows", [])
         if rows:
-            # nearest density, linear in N
-            r = min(rows, key=lambda x: abs(math.log(x["density"] / rho)))
+            # nearest density, then the nearest N (the cost grows faster than N), linear in N from there
+            d = min(abs(math.log(x["density"] / rho)) for x in rows)
+            near = [x for x in rows if abs(abs(math.log(x["density"] / rho)) - d) < 1e-12]
+            r = min(near, key=lambda x: abs(math.log(x["n"] / n)))
             per = r["seconds_per_step"] * (1 - detail_fraction) + r["seconds_per_step_detailed"] * detail_fraction
             return per * n / r["n"] * b.get("cluster_factor", 1.0)
     return 4e-8 * n * (1 + 10 * rho)

@@ -164,22 +164,18 @@ above 0.005 get more replicas, and the finite-size series are added.
 `equilibrium_reference.json` (the measured K_app(ρ), the reference of the
 Stage-2 MD validation); `--write` records the approved production states.
 
-## Stage 2 — kinetics, benchmarks and pilots
+## Stage 2 — MD pilots at the common production density
+
+On the cluster: `./full.sh submit-s2` (after `./full.sh gate-s1 --write`
+has written a `ready_for_stage2` gate, committed and pulled), then
+`./full.sh status-s2`, `extend-s2`, `collect-s2`, `gate-s2 [--write]`. By hand:
 
 ```bash
-python3 pipeline/stage2.py bench
+python3 pipeline/stage2.py prepare
 ```
 
 ```bash
-python3 pipeline/stage2.py estimate --families 1 2 3 4 5 6
-```
-
-```bash
-python3 pipeline/stage2.py prepare --dt-check 0.5 2 --tau-scale 15
-```
-
-```bash
-sbatch $PATCHY_RUNS/stage2/tasks/pilot.sbatch
+python3 pipeline/stage2.py extend-md --campaign pilotr1
 ```
 
 ```bash
@@ -190,19 +186,50 @@ python3 pipeline/stage2.py collect
 python3 pipeline/stage2.py gate --write
 ```
 
-`estimate` is the a-priori cost of the whole matrix (before any pilot):
-database estimates of τ_chem (with an *assumed* transmission coefficient),
-the GK error scaling measured in the LJ benchmark and the slow chemical tail
-of the bulk viscosity; it writes `models/cost_estimate.csv`. The gate
-replaces it with pilot-based numbers. `prepare` refuses to run without a Stage-1 gate that is `ready_for_stage2`
+The pilot campaign (2026-12-21, common-density policy; `patchy/pilot2.py`):
+
+* **States**: the production states of `gates/stage1.json` — all 12 models
+  (D2, D3, D4 × ΔW = 6.5, 7, 8, 9) at ρ* = 0.005, N = 1000, Δt* = 5·10⁻⁵ from
+  the gate; 4 replicas, each from the final state of a *distinct* Stage-1 MC
+  run. ρ* = 0.01 and 0.02 only with `--include-sensitivity` (finite-density
+  sensitivity studies, never production).
+* **System size**: D2_dW7, D3_dW7, D4_dW7 also at N = 2000 (Stage-1 MC
+  states), 4096 and 8000 (2³ copies of an N = 512 or 1000 MC state,
+  `pilot2.tile_state`, equilibrated ≥ 1000 τ so the copies decorrelate). The
+  relative differences of η, λ, D, k_f and k_b against N = 1000 must lie
+  within ±10 % (90 % CI; twice the 5 % production target) to keep N = 1000;
+  only resolved pilots are compared.
+* **Protocol**: Langevin preparation (γ = 1, 20 τ), NVE equilibration of the
+  kinetic degrees of freedom (max(200, 10 collision times); the composition
+  is already the MC equilibrium, so it no longer scales with τ_chem), NVE
+  production of max(2000, 5 database τ_chem) in the first round.
+* **Adaptive length**: `extend-md` (one round; `submit-s2` chains up to four)
+  lengthens the production of every replica of a state that is not yet
+  resolved — ≥ 50 stable-bond formations and dissociations, a run ≥ 20
+  *measured* τ_chem, Green-Kubo plateaus of η and λ with a relative error
+  ≤ 10 % (size series: the precision of their comparison) — by
+  1.3 × the largest requirement, within 1.5–8× per round and a budget of
+  250 core-hours per replica (`--budget`). The run continues from its
+  checkpoint bit-identically to a run planned that long
+  (`rattle::tests::a_longer_last_md_stage_extends_a_completed_run_exactly`
+  and `tests/test_engine_integration.py`); the extension is recorded in
+  `provenance.json` and the previous `results.json` kept.
+* **Collect** reports the stable-bond rates and τ_chem, the MD composition
+  against the Stage-1 K_app (`equilibrium_reference.json`), the correlation
+  times and Green-Kubo estimates of η, λ and η_bulk, D, the size table and
+  the measured cost (`stage2/report.md`, `summary.json`).
+* **Gate**: a state goes to the production matrix only if resolved, its MD
+  composition is not different from the Stage-1 K_app, and its family's
+  production N is established by the size series; the matrix records the
+  production length (≥ 50 τ_chem and the 5 % Green-Kubo target with 5
+  replicas) and its cost, `"reviewed": false` until a person reviews it.
+  Stage 3 is not started from an unreviewed matrix.
+
+`estimate` (no pilot data) is the a-priori cost at the common density from
+the database τ_chem estimates (`--tau-scale` for the pilot/database ratio).
+`prepare` refuses to run without a Stage-1 gate that is `ready_for_stage2`
 (`--allow-ungated` exists for local tests and is recorded in each run's
-provenance). Pilots start from independent Stage-1 MC states (equilibrium
-composition), Langevin preparation (γ = 1, 20 τ), unthermostatted NVE
-equilibration (≥ 2 τ_chem), NVE production (≥ 20 τ_chem by default). The gate
-classifies each state (resolved / marginal / rare-events / unresolved) and
-writes the production matrix with durations and core-hours; it is written
-with `"reviewed": false` — set it to true after reviewing the costs and the
-pilot convergence. Finite-size pilots: `--N 256 512 1000 2000`.
+provenance).
 
 Two kinds of committed bond. The pilots showed that most committed
 formations at ρ = 0.01 are collision complexes that break again within a few
@@ -329,9 +356,9 @@ the runs to extend or add and a check job), then collect, the two-part
 evaluation and the copy of the results (`S1_EXTEND_ARGS` adds arguments to
 `extend-mc`, e.g. `--max-replicas 8`; running it again continues the
 round numbering, up to four more rounds);
-`gate-s1 --density-policy common` recommends one production density for
-all families (the largest accepted as dilute in every family) instead of
-the densest per family;
+`gate-s1` uses the common density policy by default (2026-12-21: ρ* = 0.005
+is the production density of all 12 models; `--density-policy per-family`
+gives the earlier densest-per-family choice for comparison);
 `collect-s1` collects again and copies the results; `gate-s1` evaluates the
 gate (with `--write`, after reviewing the report, it records the approval
 that Stage 2 requires). `./full.sh dry-s1` prepares the inputs and job

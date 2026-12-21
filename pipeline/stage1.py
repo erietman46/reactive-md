@@ -205,6 +205,31 @@ def _extend_run(d, cfg, prod, new, neff, campaign, target, reason="effective sam
         json.dump(stv, fh)
 
 
+def matching_targets(val, power_z=0.84, dof=15):
+    """Per-state standard errors that give a barrier pair not yet shown
+    equivalent (the last evaluation, validation.json) ~80 % power to be shown
+    equivalent within the unchanged margin, if the true difference equals the
+    observed one: |d| + (t_0.95 + z_0.80) se_pair <= margin, with se_pair =
+    sqrt(2) se per state. Pairs whose observed difference is not inside the
+    margin get no target (more replicas cannot be planned to pass them). The
+    margin and the test are those of the gate; only the number of replicas is
+    planned from them."""
+    margin = gate1.MARGINS["match"]
+    out = {}
+    for key, m in (val.get("matching") or {}).items():
+        for p in m.get("pairs", []):
+            if p.get("verdict") == "equivalent" or not math.isfinite(p.get("est", math.nan)):
+                continue
+            room = margin - abs(p["est"])
+            if room <= 0:
+                continue
+            se = room / (gate1.t_quantile(0.95, dof) + power_z) / math.sqrt(2)
+            for mid in (p["a"], p["b"]):
+                k = (mid, m["rho"])
+                out[k] = min(out.get(k, math.inf), se)
+    return out
+
+
 def cmd_extend_mc(a):
     """One round of the MC extension at the densities given (default 0.005,
     0.01, 0.02; 0.05 is excluded from Stages 2 and 3):
@@ -214,8 +239,10 @@ def cmd_extend_mc(a):
        [min_factor, max_factor], rounded up to 10^4 cycles; the chain continues
        from its checkpoint, bit-identical to a longer run);
     2. precision: a state whose replicas are all converged and whose pooled
-       block error of K_app/K_design is above target_se gets more replicas
-       (new seeds, the production of its longest replica), up to
+       block error of K_app/K_design is above target_se (or above the error
+       that gives an inconclusive barrier pair of the last evaluation ~80 %
+       power within the unchanged margin, matching_targets) gets more
+       replicas (new seeds, the production of its longest replica), up to
        max_replicas;
     3. finite size: the series of the representative models (fs_models x
        fs_sizes x the densities), 4 replicas with the production of their
@@ -231,7 +258,9 @@ def cmd_extend_mc(a):
                                 ("fs_models", a.fs_models), ("fs_sizes", a.fs_sizes)] if v is not None})
     tasks, plan = [], []
     vp = sdir("validation.json")
-    inflate = io.read_json(vp).get("replica_calibration", {}).get("block_error_inflation", 1.0) if os.path.exists(vp) else 1.0
+    val = io.read_json(vp) if os.path.exists(vp) else {}
+    inflate = val.get("replica_calibration", {}).get("block_error_inflation", 1.0)
+    match_se = matching_targets(val)
     states = {}  # (model, rho, N) -> list of replica records
     planned = {}  # (model, rho, N) -> the longest production after this round
     for d in sorted(glob.glob(sdir("mc", "*"))):
@@ -309,9 +338,14 @@ def cmd_extend_mc(a):
         if R > 2:
             mean = sum(ys) / R
             se_pred = max(se_pred, math.sqrt(sum((x - mean) ** 2 for x in ys) / (R - 1) / R) / mean)
-        if se_pred <= E["target_se"] or R >= E["max_replicas"]:
+        target = E["target_se"]
+        why = f"se {se_pred:.4f}"
+        if n == gate1.N_REF and match_se.get((mid, rho), math.inf) < target:
+            target = match_se[(mid, rho)]
+            why += f", barrier matching: se {target:.4f}"
+        if se_pred <= target or R >= E["max_replicas"]:
             continue
-        R_new = min(E["max_replicas"], int(math.ceil(R * (se_pred / E["target_se"]) ** 2)))
+        R_new = min(E["max_replicas"], int(math.ceil(R * (se_pred / target) ** 2)))
         prod = max(r["prod"] for r in reps)
         m = io.model(db, mid)
         spc = min(r["spc"] for r in reps)
@@ -320,8 +354,8 @@ def cmd_extend_mc(a):
             d = sdir("mc", cfg["id"])
             if not a.dry_run:
                 wf.write_run(d, cfg, provenance={"stage": STAGE, "campaign": a.campaign, "purpose":
-                                                 f"precision: pooled error {se_pred:.4f} > {E['target_se']}"})
-            add_task(d, E["equilibration"] + prod, spc, f"new replica (se {se_pred:.4f})", None, 0, prod)
+                                                 f"precision: pooled error {se_pred:.4f} > {target:.4f}"})
+            add_task(d, E["equilibration"] + prod, spc, f"new replica ({why})", None, 0, prod)
 
     # finite-size series that do not exist yet, with the production planned
     # for their N = 1000 replicas (the next round treats them like every state)
@@ -643,7 +677,7 @@ def cmd_gate(a):
     ver_ok = bool(summary.get("verification") and all(
         s["returncode"] == 0 for s in summary["verification"]["suites"].values()))
     v = gate1.evaluate(summary["equilibrium"], {m["id"]: m for m in db["models"]}, coeffs,
-                       summary.get("common_dt"), ver_ok, policy=a.density_policy)
+                       summary.get("common_dt"), ver_ok, policy=a.density_policy, density=a.production_density)
     legacy = legacy_gate(summary, db)
     stamp = {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "git_commit": wf.git_commit(),
              "summary": os.path.relpath(sdir("summary.json"), io.REPO), "virial": os.path.relpath(VIRIAL_PATH, io.REPO)}
@@ -674,13 +708,14 @@ def cmd_gate(a):
     for fam, r in v["recommendation"].items():
         print(f"   {fam}: rho* {r['density']}, N {r['N']} ({r['note']}); sensitivity: "
               f"{', '.join(map(str, r['sensitivity_densities'])) or '-'}")
-    print(f"   (density policy: {a.density_policy})")
+    print(f"   (density policy: {a.density_policy}" + (f", rho* = {a.production_density}" if a.density_policy == "common" else "") + ")")
     print(f"time step: {v['dt']}; verification passed: {ver_ok}")
     print(f"superseded single criterion: approved {len(legacy['approved'])}, rejected {len(legacy['rejected'])}")
     print(f"ready for Stage 2: {v['ready_for_stage2']}")
     print(f"report -> {sdir('validation_report.md')}")
     if a.write:
         g = {"criteria_version": "2026-12-21 (two-part validation)", "density_policy": a.density_policy,
+             "production_density": a.production_density if a.density_policy == "common" else None,
              "margins": v["margins"],
              "convergence_criteria": v["convergence_criteria"], "homogeneity_criteria": v["homogeneity_criteria"],
              "timestep_criteria": numerics.CRITERIA, "dt": v["dt"], "dt_detail": summary.get("common_dt"),
@@ -788,9 +823,11 @@ def main(argv=None):
     sub.add_parser("collect")
     p = sub.add_parser("gate")
     p.add_argument("--write", action="store_true")
-    p.add_argument("--density-policy", choices=gate1.DENSITY_POLICIES, default="per-family",
-                   help="per-family: the densest accepted dilute state per family (0.01, else 0.005); "
-                        "common: one density accepted as dilute in every family")
+    p.add_argument("--density-policy", choices=gate1.DENSITY_POLICIES, default="common",
+                   help="common (default): the production density --production-density for every family; "
+                        "per-family: the densest accepted dilute state per family (0.01, else 0.005)")
+    p.add_argument("--production-density", type=float, default=gate1.PRODUCTION_DENSITY,
+                   help=f"the common production density ({gate1.PRODUCTION_DENSITY})")
     a = ap.parse_args(argv)
     return {"verify": cmd_verify, "prepare-mc": cmd_prepare_mc, "prepare-timestep": cmd_prepare_timestep,
             "status": cmd_status, "rerun": cmd_rerun, "extend-mc": cmd_extend_mc, "run-local": cmd_run_local, "collect": cmd_collect, "gate": cmd_gate}[a.cmd](a)

@@ -239,6 +239,46 @@ Every change of criterion is listed with its reason in section 10 of
 prepared until `stage1.py gate` on the extended campaign reports
 `ready_for_stage2`; Stage 3 is not started.
 
+**Common production density (decision of December 21).** ρ* = 0.005 is the
+production density of all 12 models, so that transport is compared across
+barrier heights and well depths without density as a confounding variable;
+ρ* = 0.01 and 0.02 remain optional finite-density sensitivity studies.
+`stage1.py gate` now uses `--density-policy common` (ρ* = 0.005) by default:
+a family is approved only at that density, and Stage 2 needs all three
+families (all 12 models) accepted there. Every statistical criterion is
+unchanged, including the 1.09 inflation of the block errors. On the extended
+campaign the common-policy evaluation gives: D2 accepted at ρ* = 0.005
+(N = 1000); D3 blocked by one replica without a blocking plateau
+(D3_dW9 r5); D4 blocked by two flagged replicas (D4_dW6.5 r1 with differing
+halves, D4_dW8 r1 without a plateau) and the inconclusive D4 dW7–dW8 pair
+(−0.0088 ± 0.0111, Welch dof 4.8). The next `./full.sh extend-s1` (round 5)
+doubles the flagged replicas and adds replicas; for an inconclusive barrier
+pair the planner (`stage1.py matching_targets`) now asks for the error that
+gives ~80 % power to show equivalence within the unchanged ±3 % if the true
+difference equals the observed one (D4_dW7/D4_dW8 at 0.005: 0.0058 per
+state; the general 0.005 target is tighter, so D4_dW8 goes from 4 to ~16
+replicas, D4_dW6.5 to ~10, D4_dW9 to ~8).
+
+**Stage 2 pilot campaign (prepared, not run).** `./full.sh submit-s2`
+(after the gate is written) runs the 12 models at ρ* = 0.005, N = 1000,
+Δt* = 5e-5, 4 replicas from distinct MC states, plus the size series of
+D2/D3/D4_dW7 at N = 2000, 4096, 8000 (larger boxes from 2³ copies of an MC
+state), and lengthens unresolved pilots in rounds (stage2.py extend-md;
+patchy_md now continues a completed MD run whose last stage is lengthened,
+bit-identically; the checkpoint of a finished run keeps its open bond
+events uncensored for that purpose). First round ≈ 140 core-hours by the
+local benchmark; the per-replica budget is 250 core-hours. Methodology
+changes relative to the earlier Stage-2 design, all fixed before any
+Stage-2 data: (i) the NVE equilibration no longer scales with τ_chem
+(max(200, 10 collision times); the MC initial state already has the
+equilibrium composition, and the MD composition is checked against the
+Stage-1 K_app instead); (ii) the run length follows the measured, not the
+database, τ_chem; (iii) the production N is established by the size series
+(±10 % on η, λ, D, k_f, k_b, only between resolved pilots); (iv) the
+Green-Kubo error used for production planning is taken at the plateau cut
+(select_window) rather than the running integral at the last lag; (v) a
+state is rejected if its MD composition differs from the Stage-1 K_app.
+
 ## 4. What requires the cluster (not run)
 
 * Stage 1 at full statistics: 2·10⁵ MC cycles × 4 replicas for D = 2, 3, 4 ×

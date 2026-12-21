@@ -41,6 +41,22 @@ MARGINS = {"design": 0.03, "match": 0.03, "dilute": 0.05, "finite_size": 0.03}
 CONVERGENCE = {"min_neff": 200, "equil_z": 3.0, "replica_p": 0.01, "sem_ratio": 2.0}
 HOMOGENEITY = {"factor": 2.0, "s_virial_tol": 0.15}
 ROLES = {0.005: "dilute reference", 0.01: "primary candidate", 0.02: "finite-density sensitivity", 0.05: "excluded"}
+# the roles under the common-density policy (2026-12-21): 0.005 is the production density of every family,
+# 0.01 and 0.02 are optional finite-density sensitivity studies
+COMMON_ROLES = {0.005: "common production density", 0.01: "finite-density sensitivity",
+                0.02: "finite-density sensitivity", 0.05: "excluded"}
+
+
+def roles_for(policy, density=None):
+    if policy != "common":
+        return ROLES
+    r = dict(COMMON_ROLES)
+    if density is not None and density not in r:
+        r[density] = "common production density"
+    if density is not None and density != 0.005:
+        r[0.005] = "dilute reference"
+        r[density] = "common production density"
+    return r
 FIT_DENSITIES = (0.005, 0.01, 0.02)
 FAMILIES = (2, 3, 4)
 BARRIERS = (6.5, 7.0, 8.0, 9.0)
@@ -52,6 +68,9 @@ _T95 = [6.314, 2.920, 2.353, 2.132, 2.015, 1.943, 1.895, 1.860, 1.833, 1.812, 1.
         1.746, 1.740, 1.734, 1.729, 1.725, 1.721, 1.717, 1.714, 1.711, 1.708, 1.706, 1.703, 1.701, 1.699, 1.697]
 _T975 = [12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228, 2.201, 2.179, 2.160, 2.145, 2.131,
          2.120, 2.110, 2.101, 2.093, 2.086, 2.080, 2.074, 2.069, 2.064, 2.060, 2.056, 2.052, 2.048, 2.045, 2.042]
+
+
+PRODUCTION_DENSITY = 0.005  # the common production density (decision of 2026-12-21)
 
 
 def t_quantile(p, dof):
@@ -449,7 +468,8 @@ def finite_size(pooled, model_id, rho):
 
 # ------------------------------------------------------------------ the whole evaluation
 
-def evaluate(rows, db_models, coeffs, timestep_summary=None, verification_passed=False, policy="per-family"):
+def evaluate(rows, db_models, coeffs, timestep_summary=None, verification_passed=False, policy="common",
+             density=PRODUCTION_DENSITY):
     """rows: summary['equilibrium']; db_models: {id: model}; coeffs: {id: virial
     coefficients}. Returns the design and state-point tables, the equilibrium
     reference, the finite-size checks, the production recommendation and the
@@ -490,6 +510,7 @@ def evaluate(rows, db_models, coeffs, timestep_summary=None, verification_passed
             r = finite_size(pooled, m, rho)
             if r:
                 fs[f"{m}_rho{rho:g}"] = r
+    roles = roles_for(policy, density)
     statepoints = []
     for D in FAMILIES:
         fam = [m for m in models_in if m.startswith(f"D{D}_")]
@@ -497,7 +518,7 @@ def evaluate(rows, db_models, coeffs, timestep_summary=None, verification_passed
             continue
         design_ok = len(fam) == len(BARRIERS) and all(design[m].get("passed") for m in fam)
         for rho in densities:
-            role = ROLES.get(rho, "not planned")
+            role = roles.get(rho, "not planned")
             sp = {"D": D, "rho": rho, "role": role, "design": design_ok,
                   "matching": matching.get(f"D{D}_rho{rho:g}", {}).get("passed", False)}
             ds = [dil.get(f"{m}_rho{rho:g}") for m in fam]
@@ -522,20 +543,21 @@ def evaluate(rows, db_models, coeffs, timestep_summary=None, verification_passed
             sp["blocking"] = [k for k in ("design", "matching", "converged", "homogeneous", "dilute") if not sp[k]] \
                 if sp["verdict"] != "excluded" else []
             statepoints.append(sp)
-    reference = equilibrium_reference(pooled, coeffs)
-    rec = recommend(statepoints, fs, policy)
+    reference = equilibrium_reference(pooled, coeffs, roles)
+    rec = recommend(statepoints, fs, policy, density)
     ts_ok = bool(timestep_summary and timestep_summary.get("dt"))
     ready = bool(verification_passed and ts_ok and all(d.get("passed") for d in design.values())
                  and len(design) == len(FAMILIES) * len(BARRIERS)
                  and all(r["density"] is not None and r["size_validated"] for r in rec.values()))
     return {"margins": MARGINS, "convergence_criteria": CONVERGENCE, "homogeneity_criteria": HOMOGENEITY,
-            "roles": {str(k): v for k, v in ROLES.items()}, "design": design, "matching": matching, "dilute": dil,
+            "roles": {str(k): v for k, v in roles.items()}, "density_policy": policy,
+            "production_density": density if policy == "common" else None, "design": design, "matching": matching, "dilute": dil,
             "pooled_convergence": pconv, "replica_calibration": dict(calib, block_error_inflation=inflate), "finite_size": fs, "statepoints": statepoints, "equilibrium_reference": reference,
             "recommendation": rec, "dt": timestep_summary.get("dt") if timestep_summary else None,
             "verification_passed": verification_passed, "ready_for_stage2": ready}
 
 
-def equilibrium_reference(pooled, coeffs):
+def equilibrium_reference(pooled, coeffs, roles=ROLES):
     """Measured K_app(rho) = K_design (1 + y) with its CI per model and density
     (N = N_REF): the equilibrium reference for the MD validation of Stage 2."""
     ref = {}
@@ -544,7 +566,7 @@ def equilibrium_reference(pooled, coeffs):
             continue
         K = p["K_db"]
         y = p["y"]
-        e = {"rho": rho, "role": ROLES.get(rho, ""), "K_design": K, "K_app": K * (1 + y["est"]),
+        e = {"rho": rho, "role": roles.get(rho, ""), "K_design": K, "K_app": K * (1 + y["est"]),
              "K_app_se": K * y["se"], "K_app_ci95": [K * (1 + y["ci95"][0]), K * (1 + y["ci95"][1])],
              "f_units": p["f_units"], "f_units_se": p["f_units_se"], "Z": p.get("Z"), "replicas": p["replicas"]}
         B = coeffs.get(m)
@@ -559,14 +581,15 @@ def equilibrium_reference(pooled, coeffs):
 DENSITY_POLICIES = ("per-family", "common")
 
 
-def recommend(statepoints, fs, policy="per-family"):
+def recommend(statepoints, fs, policy="common", density=PRODUCTION_DENSITY):
     """The production density and size of each family.
 
     per-family: the primary candidate rho* = 0.01 if that family's state
     point is accepted as dilute, else the dilute reference 0.005, else none.
-    common: the same density for every family, the largest of 0.01, 0.005
-    accepted as dilute in all of them (the families are then compared at one
-    density). The size is N_REF when no finite-size series of the family at
+    common (the default since 2026-12-21): one fixed density for every family
+    (`density`, rho* = 0.005), so that transport is compared across barriers
+    and well depths without density as a confounding variable; a family
+    whose state point at that density is not accepted as dilute gets none. The size is N_REF when no finite-size series of the family at
     that density differs and N > N_REF is equivalent. Sensitivity densities:
     the larger densities whose state points pass every check but the dilute
     gas (design, matching, convergence, homogeneity), i.e. accepted for the
@@ -579,17 +602,16 @@ def recommend(statepoints, fs, policy="per-family"):
     def dilute_ok(D, rho):
         return by[D].get(rho, {}).get("verdict") == "accepted (dilute)"
 
-    common = next((rho for rho in (0.01, 0.005) if by and all(dilute_ok(D, rho) for D in by)), None)
     out = {}
     for D, sps in by.items():
         if policy == "common":
-            dens = common
+            dens = density if dilute_ok(D, density) else None
         else:
             dens = next((rho for rho in (0.01, 0.005) if dilute_ok(D, rho)), None)
         series = [v for v in fs.values() if v["model"].startswith(f"D{D}_") and dens is not None and v["rho"] == dens]
         if dens is None:
-            size, ok, why = None, False, ("no density accepted as dilute in every family" if policy == "common"
-                                          else "no accepted dilute state point")
+            size, ok, why = None, False, (f"rho* = {density} not accepted as dilute for this family"
+                                          if policy == "common" else "no accepted dilute state point")
         elif not series:
             size, ok, why = N_REF, False, f"no finite-size series for D{D} at rho* = {dens}"
         elif any(x["any_different"] for x in series):

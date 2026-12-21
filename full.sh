@@ -13,6 +13,10 @@
 #     ./full.sh resume-s1                 # MC done: rebuild, rerun the unfinished time-step scans, finish
 #     ./full.sh extend-s1                 # revised validation: extend undersampled MC, more replicas,
 #                                         # finite-size series of D2/D4, then the two-part evaluation
+#     ./full.sh gate-s1 --write           # approve Stage 1 (common density rho* = 0.005, the default policy)
+#     ./full.sh submit-s2                 # Stage 2 MD pilots at the approved production density
+#     ./full.sh extend-s2                 # more rounds of pilot extension (after submit-s2 stopped)
+#     ./full.sh status-s2 | collect-s2 | gate-s2 [--write] | cancel-s2
 #
 # submit-s1 sends one chain of jobs and returns at once:
 #   1. the build of patchy_md on a compute node (BUILD_PARTITION, BUILD_CPUS,
@@ -58,7 +62,9 @@ export PATCHY_PYLIB="$PATCHY_RUNS/pylib"  # Python packages installed here (env.
 mkdir -p "$PATCHY_PYLIB"
 source pipeline/slurm/env.sh
 S1="$PATCHY_RUNS/stage1"
+S2="$PATCHY_RUNS/stage2"
 RESULTS="$here/pipeline/results/stage1"
+RESULTS2="$here/pipeline/results/stage2"
 
 # Python packages the stage drivers and the verification need beyond numpy:
 # pytest (required) and matplotlib (the figures; skipped without it). Tried
@@ -250,6 +256,111 @@ copy_results() {
     echo "results copied to pipeline/results/stage1 (commit them: scratch is cleaned)"
 }
 
+# Stage 2 (2026-12-21): MD pilots of the Stage-1-approved production states
+# (rho* = 0.005, all 12 models, N = 1000, 4 replicas from distinct Stage-1 MC
+# states) and the size series of D2/D3/D4_dW7 (N = 2000, 4096, 8000), then up
+# to MAX_ROUNDS rounds of stage2.py extend-md (unresolved pilots continue from
+# their checkpoints, within the per-replica budget), then collect and the
+# Stage-2 gate evaluation (NOT written). Needs pipeline/gates/stage1.json with
+# ready_for_stage2 (./full.sh gate-s1 --write, committed and pulled).
+# S2_PILOT_ARGS / S2_EXTEND_ARGS add arguments to stage2.py prepare / extend-md
+# (e.g. S2_EXTEND_ARGS="--budget 400").
+stage1_approved() {
+    python3 -c '
+import json, sys
+try:
+    g = json.load(open("pipeline/gates/stage1.json"))
+except Exception:
+    sys.exit("full.sh: no pipeline/gates/stage1.json: approve Stage 1 first (./full.sh gate-s1 --write), commit, pull")
+if not g.get("ready_for_stage2"):
+    sys.exit("full.sh: pipeline/gates/stage1.json is not ready_for_stage2")
+n = sum(e.get("role") == "production" for e in g.get("approved", []))
+print("Stage-1 gate: policy %s, rho* %s, dt %s, %d production states"
+      % (g.get("density_policy"), g.get("production_density"), g.get("dt"), n))
+'
+}
+
+s2_launch() {  # s2_launch FIRST_ROUND (0: prepare and submit the pilots)
+    python_ok || exit 1
+    command -v cargo > /dev/null || { echo "full.sh: no cargo: run runs/setup.sh once (it installs Rust)" >&2; exit 1; }
+    stage1_approved || exit 1
+    mkdir -p "$S2/tasks/logs"
+    CARGO_NET_OFFLINE=false cargo fetch || { echo "full.sh: cargo fetch failed" >&2; exit 1; }
+    export S2_EXTEND_ARGS="${S2_EXTEND_ARGS:-}"  # the jobs inherit the environment
+    local first=$1
+    export S2_LAST_ROUND=$((first + ${MAX_ROUNDS:-4}))
+    [ "$first" -gt 0 ] && S2_LAST_ROUND=$((first + ${MAX_ROUNDS:-4} - 1))
+    local opts jb jp jn sb
+    mapfile -t opts < <(common_opts)
+    if [ "$first" -eq 0 ]; then
+        # shellcheck disable=SC2086
+        python3 pipeline/stage2.py prepare ${S2_PILOT_ARGS:-} > /dev/null ||
+            { echo "full.sh: stage2.py prepare failed" >&2; exit 1; }
+        sb=$(python3 pipeline/stage2.py rerun pilot) ||
+            { echo "full.sh: every pilot is complete: ./full.sh extend-s2 continues with the extension rounds" >&2; exit 1; }
+        grep "#SBATCH --time\|#SBATCH --array\|#SBATCH --cpus" "$sb"
+    fi
+    jb=$(build_job) || exit 1
+    if [ "$first" -eq 0 ]; then
+        jp=$(sbatch --parsable --kill-on-invalid-dep=yes --dependency=afterok:"$jb" "$sb") ||
+            { scancel "$jb"; echo "full.sh: the pilot array was not accepted; build $jb cancelled" >&2; exit 1; }
+        jn=$(sbatch --parsable ${opts[@]+"${opts[@]}"} --partition="$PARTITION" --dependency=afterany:"$jp" \
+            --job-name=patchy_s2_next --time=04:00:00 --ntasks=1 --cpus-per-task=2 --mem-per-cpu=3900M \
+            --output="$S2/tasks/logs/next_%j.out" pipeline/slurm/stage2_next.sh pilot 1 0) ||
+            { scancel "$jb" "$jp"; echo "full.sh: the follow-up job was not accepted; build and pilots cancelled" >&2; exit 1; }
+        echo "$(date +%FT%T) submit-s2: build $jb, pilots $jp, follow-up $jn, extension rounds 1-$S2_LAST_ROUND (commit $(git rev-parse --short HEAD))" |
+            tee -a "$S2/tasks/launch.log"
+    else
+        jn=$(sbatch --parsable ${opts[@]+"${opts[@]}"} --partition="$PARTITION" --kill-on-invalid-dep=yes \
+            --dependency=afterok:"$jb" --job-name=patchy_s2_next --time=04:00:00 --ntasks=1 --cpus-per-task=2 \
+            --mem-per-cpu=3900M --output="$S2/tasks/logs/next_%j.out" pipeline/slurm/stage2_next.sh extend 1 "$first") ||
+            { scancel "$jb"; echo "full.sh: the extension job was not accepted; build $jb cancelled" >&2; exit 1; }
+        echo "$(date +%FT%T) extend-s2: build $jb, extension rounds $first-$S2_LAST_ROUND from job $jn (commit $(git rev-parse --short HEAD))" |
+            tee -a "$S2/tasks/launch.log"
+    fi
+    echo "follow: ./full.sh status-s2; the plan of each round is in $S2/tasks/logs/next_*.out"
+}
+
+extend_s2() {
+    [ -f "$S2/tasks/pilot.tsv" ] || { echo "full.sh: no Stage 2 pilots under $S2: ./full.sh submit-s2" >&2; exit 1; }
+    local first=1 f n
+    for f in "$S2"/tasks/pilotr*.tsv; do
+        n=${f##*/pilotr}
+        n=${n%.tsv}
+        [[ $n =~ ^[0-9]+$ ]] && [ "$n" -ge "$first" ] && first=$((n + 1))
+    done
+    s2_launch "$first"
+}
+
+S2_JOBS='^(patchy_s2_next|patchy_pilot(r[0-9]+)?(_rerun)?)$'
+cancel_s2() {
+    local ids
+    ids=$(squeue --me -h -o "%i %j" | awk -v re="$S2_JOBS" '$2 ~ re {print $1}')
+    if [ -z "$ids" ]; then echo "no Stage 2 jobs queued"; return; fi
+    echo "cancelling: $(echo "$ids" | tr '\n' ' ')"
+    # shellcheck disable=SC2086
+    scancel $ids
+}
+
+status_s2() {
+    if [ -d "$S2/tasks" ]; then python3 pipeline/stage2.py status; else echo "no stage 2 under $S2"; fi
+    [ -f "$S2/tasks/launch.log" ] && { echo; tail -5 "$S2/tasks/launch.log"; }
+    if command -v squeue > /dev/null; then
+        echo
+        squeue --me --format="%.18i %.20j %.8T %.10M %.10l %R"
+    fi
+}
+
+copy_results2() {
+    mkdir -p "$RESULTS2"
+    local f
+    for f in report.md summary.json gate_evaluation.txt; do
+        [ -f "$S2/$f" ] && cp "$S2/$f" "$RESULTS2/"
+    done
+    [ -d "$S2/figures" ] && mkdir -p "$RESULTS2/figures" && cp "$S2"/figures/*.{png,csv} "$RESULTS2/figures/" 2> /dev/null
+    echo "results copied to pipeline/results/stage2 (commit them: scratch is cleaned)"
+}
+
 case ${1:-} in
     submit-s1) shift; submit_s1 "$@" ;;
     resume-s1) resume_s1 ;;
@@ -259,8 +370,15 @@ case ${1:-} in
     cancel-s1) cancel_s1 ;;
     collect-s1) python3 pipeline/stage1.py collect && copy_results ;;
     gate-s1) shift; python3 pipeline/stage1.py gate "$@" | tee "$S1/gate_evaluation.txt"; copy_results ;;
+    submit-s2) s2_launch 0 ;;
+    extend-s2) extend_s2 ;;
+    status-s2) status_s2 ;;
+    cancel-s2) cancel_s2 ;;
+    collect-s2) python3 pipeline/stage2.py collect && copy_results2 ;;
+    gate-s2) shift; mkdir -p "$S2"; python3 pipeline/stage2.py gate "$@" | tee "$S2/gate_evaluation.txt"; copy_results2 ;;
     *)
         echo "usage: ./full.sh submit-s1 | resume-s1 | extend-s1 | dry-s1 | status-s1 | cancel-s1 | collect-s1 | gate-s1 [--write]" >&2
+        echo "       ./full.sh submit-s2 | extend-s2 | status-s2 | cancel-s2 | collect-s2 | gate-s2 [--write]" >&2
         exit 1
         ;;
 esac

@@ -86,3 +86,43 @@ def test_nve_runs_at_zero_momentum_and_conserves_energy(tmp_path):
     approx = np.concatenate([[0], np.cumsum(0.5 * (j[1:] + j[:-1]) * np.diff(t))])
     # coarse (stored every 4th sample) vs fine trapezoid: agree to O(dt^2) on smooth parts
     assert np.corrcoef(np.diff(g), np.diff(approx))[0, 1] > 0.95
+
+
+def test_a_longer_last_stage_extends_a_completed_run_exactly(tmp_path):
+    """A completed run whose production stage is lengthened continues from its
+    checkpoint: series, events (open bonds censored only at the new end),
+    accumulators and final state equal those of a run planned that long.
+    Any other change of the configuration is refused."""
+    cfg = config()
+    longer = json.loads(json.dumps(cfg))
+    longer["stages"][-1]["time"] = 20.0
+    a, b = str(tmp_path / "a"), str(tmp_path / "b")
+    assert run(a, cfg) == 0
+    assert io.status(a)["state"] == "completed"
+    assert run(a, longer) == 0
+    assert run(b, longer) == 0
+    for name in ["thermo", "currents", "bonds", "events"]:
+        xa, _ = io.series(a, name)
+        xb, _ = io.series(b, name)
+        assert xa.shape == xb.shape and np.array_equal(xa, xb), name
+    sa = io.read_json(os.path.join(a, "state.json"))
+    sb = io.read_json(os.path.join(b, "state.json"))
+    assert sa == sb
+    ra = io.read_json(os.path.join(a, "results.json"))
+    rb = io.read_json(os.path.join(b, "results.json"))
+    ra.pop("wall_seconds", None), rb.pop("wall_seconds", None)
+    for k in ra:
+        if "wall" not in k and "seconds" not in k and k != "segments":
+            assert ra[k] == rb[k], k
+    # running the completed configuration again changes nothing
+    ev = io.series(a, "events")[0]
+    assert run(a, longer) == 0
+    assert np.array_equal(io.series(a, "events")[0], ev)
+    # a shorter stage, or another change, is not an extension
+    shorter = json.loads(json.dumps(longer))
+    shorter["stages"][-1]["time"] = 15.0
+    assert run(a, shorter) != 0
+    other = json.loads(json.dumps(longer))
+    other["stages"][-1]["time"] = 30.0
+    other["temperature"] = other["temperature"] * 1.01
+    assert run(a, other) != 0

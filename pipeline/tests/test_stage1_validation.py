@@ -199,3 +199,25 @@ def test_density_policies():
     assert [com[f]["density"] for f in ("D2", "D3", "D4")] == [0.005, 0.005, 0.005]
     assert com["D4"]["sensitivity_densities"] == [0.01, 0.02]
     assert not com["D2"]["size_validated"]  # no finite-size series given
+    # the common density is fixed: a family not accepted at rho* = 0.005 gets none, the others keep 0.005
+    sp[3]["verdict"] = "rejected"  # D3 at 0.005
+    com = gate1.recommend(sp, {}, "common")
+    assert [com[f]["density"] for f in ("D2", "D3", "D4")] == [0.005, None, 0.005]
+    assert gate1.roles_for("common")[0.01] == "finite-density sensitivity"
+    assert gate1.roles_for("per-family")[0.01] == "primary candidate"
+
+
+def test_matching_targets_plan_replicas_without_changing_the_margin():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("stage1", os.path.join(io.PIPELINE, "stage1.py"))
+    s1 = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(s1)
+    val = {"matching": {"D4_rho0.005": {"rho": 0.005, "pairs": [
+        {"a": "D4_dW7", "b": "D4_dW8", "est": -0.0088, "se": 0.011, "verdict": "inconclusive"},
+        {"a": "D4_dW7", "b": "D4_dW9", "est": -0.01, "se": 0.008, "verdict": "equivalent"},
+        {"a": "D4_dW6.5", "b": "D4_dW9", "est": 0.031, "se": 0.008, "verdict": "inconclusive"}]}}}
+    t = s1.matching_targets(val)
+    assert set(t) == {("D4_dW7", 0.005), ("D4_dW8", 0.005)}  # |d| beyond the margin: no target
+    se = t[("D4_dW7", 0.005)]
+    # with that error per state the expected upper bound sits below the unchanged margin with ~80 % power
+    assert abs(0.0088 + (gate1.t_quantile(0.95, 15) + 0.84) * se * math.sqrt(2) - gate1.MARGINS["match"]) < 1e-12

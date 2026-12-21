@@ -1,0 +1,823 @@
+{
+ "criteria_version": "2026-12-21 final (frozen)",
+ "density_policy": "common",
+ "block_error_inflation": 1.0926,
+ "inflation_sensitivity": {
+  "fixed_inflation": 1.0926,
+  "recomputed_inflation": 1.053420630459819,
+  "variance_ratio": 1.1096950246783626,
+  "calibration_p": 0.04848787803049238,
+  "replica_verdicts_changed": [
+   "D3_dW6.5_rho0.005"
+  ],
+  "statepoints_changed": [
+   {
+    "D": 3,
+    "rho": 0.005,
+    "fixed": "accepted (dilute)",
+    "recomputed": "rejected"
+   }
+  ],
+  "recommendation_changed": {
+   "D3": {
+    "fixed": 0.005,
+    "recomputed": null
+   }
+  },
+  "ready_fixed": true,
+  "ready_recomputed": false
+ },
+ "production_density": 0.005,
+ "margins": {
+  "design": 0.03,
+  "match": 0.03,
+  "dilute": 0.05,
+  "finite_size": 0.03
+ },
+ "convergence_criteria": {
+  "min_neff": 200,
+  "equil_z": 3.0,
+  "replica_p": 0.01,
+  "sem_ratio": 2.0
+ },
+ "homogeneity_criteria": {
+  "factor": 2.0,
+  "s_virial_tol": 0.15
+ },
+ "timestep_criteria": {
+  "fewbody_max_de": 0.02,
+  "fewbody_drift": 0.01,
+  "fluid_drift_per_particle": 2e-07,
+  "fluid_rms_per_particle": 0.0001,
+  "fluid_temperature_rel": 0.005,
+  "constraint": 1e-09,
+  "events_z": 2.0
+ },
+ "dt": 5e-05,
+ "dt_detail": {
+  "dt": 5e-05,
+  "limiting": [
+   "D2_dW7",
+   "D3_dW7",
+   "D3_dW8",
+   "D4_dW7",
+   "D4_dW8"
+  ],
+  "per_model": {
+   "D2_dW6.5": 0.0001,
+   "D2_dW7": 5e-05,
+   "D2_dW8": 0.0001,
+   "D2_dW9": 0.0001,
+   "D3_dW6.5": 0.0001,
+   "D3_dW7": 5e-05,
+   "D3_dW8": 5e-05,
+   "D3_dW9": 0.0001,
+   "D4_dW6.5": 0.0001,
+   "D4_dW7": 5e-05,
+   "D4_dW8": 5e-05,
+   "D4_dW9": 0.0001
+  }
+ },
+ "verification_passed": true,
+ "ready_for_stage2": true,
+ "approved": [
+  {
+   "model": "D2_dW6.5",
+   "rho": 0.005,
+   "N": 1000,
+   "role": "production",
+   "size_validated": true
+  },
+  {
+   "model": "D2_dW6.5",
+   "rho": 0.01,
+   "N": 1000,
+   "role": "finite-density sensitivity",
+   "size_validated": false
+  },
+  {
+   "model": "D2_dW6.5",
+   "rho": 0.02,
+   "N": 1000,
+   "role": "finite-density sensitivity",
+   "size_validated": false
+  },
+  {
+   "model": "D2_dW7",
+   "rho": 0.005,
+   "N": 1000,
+   "role": "production",
+   "size_validated": true
+  },
+  {
+   "model": "D2_dW7",
+   "rho": 0.01,
+   "N": 1000,
+   "role": "finite-density sensitivity",
+   "size_validated": false
+  },
+  {
+   "model": "D2_dW7",
+   "rho": 0.02,
+   "N": 1000,
+   "role": "finite-density sensitivity",
+   "size_validated": false
+  },
+  {
+   "model": "D2_dW8",
+   "rho": 0.005,
+   "N": 1000,
+   "role": "production",
+   "size_validated": true
+  },
+  {
+   "model": "D2_dW8",
+   "rho": 0.01,
+   "N": 1000,
+   "role": "finite-density sensitivity",
+   "size_validated": false
+  },
+  {
+   "model": "D2_dW8",
+   "rho": 0.02,
+   "N": 1000,
+   "role": "finite-density sensitivity",
+   "size_validated": false
+  },
+  {
+   "model": "D2_dW9",
+   "rho": 0.005,
+   "N": 1000,
+   "role": "production",
+   "size_validated": true
+  },
+  {
+   "model": "D2_dW9",
+   "rho": 0.01,
+   "N": 1000,
+   "role": "finite-density sensitivity",
+   "size_validated": false
+  },
+  {
+   "model": "D2_dW9",
+   "rho": 0.02,
+   "N": 1000,
+   "role": "finite-density sensitivity",
+   "size_validated": false
+  },
+  {
+   "model": "D3_dW6.5",
+   "rho": 0.005,
+   "N": 1000,
+   "role": "production",
+   "size_validated": true
+  },
+  {
+   "model": "D3_dW6.5",
+   "rho": 0.01,
+   "N": 1000,
+   "role": "finite-density sensitivity",
+   "size_validated": false
+  },
+  {
+   "model": "D3_dW6.5",
+   "rho": 0.02,
+   "N": 1000,
+   "role": "finite-density sensitivity",
+   "size_validated": false
+  },
+  {
+   "model": "D3_dW7",
+   "rho": 0.005,
+   "N": 1000,
+   "role": "production",
+   "size_validated": true
+  },
+  {
+   "model": "D3_dW7",
+   "rho": 0.01,
+   "N": 1000,
+   "role": "finite-density sensitivity",
+   "size_validated": false
+  },
+  {
+   "model": "D3_dW7",
+   "rho": 0.02,
+   "N": 1000,
+   "role": "finite-density sensitivity",
+   "size_validated": false
+  },
+  {
+   "model": "D3_dW8",
+   "rho": 0.005,
+   "N": 1000,
+   "role": "production",
+   "size_validated": true
+  },
+  {
+   "model": "D3_dW8",
+   "rho": 0.01,
+   "N": 1000,
+   "role": "finite-density sensitivity",
+   "size_validated": false
+  },
+  {
+   "model": "D3_dW8",
+   "rho": 0.02,
+   "N": 1000,
+   "role": "finite-density sensitivity",
+   "size_validated": false
+  },
+  {
+   "model": "D3_dW9",
+   "rho": 0.005,
+   "N": 1000,
+   "role": "production",
+   "size_validated": true
+  },
+  {
+   "model": "D3_dW9",
+   "rho": 0.01,
+   "N": 1000,
+   "role": "finite-density sensitivity",
+   "size_validated": false
+  },
+  {
+   "model": "D3_dW9",
+   "rho": 0.02,
+   "N": 1000,
+   "role": "finite-density sensitivity",
+   "size_validated": false
+  },
+  {
+   "model": "D4_dW6.5",
+   "rho": 0.005,
+   "N": 1000,
+   "role": "production",
+   "size_validated": true
+  },
+  {
+   "model": "D4_dW6.5",
+   "rho": 0.01,
+   "N": 1000,
+   "role": "finite-density sensitivity",
+   "size_validated": false
+  },
+  {
+   "model": "D4_dW6.5",
+   "rho": 0.02,
+   "N": 1000,
+   "role": "finite-density sensitivity",
+   "size_validated": false
+  },
+  {
+   "model": "D4_dW7",
+   "rho": 0.005,
+   "N": 1000,
+   "role": "production",
+   "size_validated": true
+  },
+  {
+   "model": "D4_dW7",
+   "rho": 0.01,
+   "N": 1000,
+   "role": "finite-density sensitivity",
+   "size_validated": false
+  },
+  {
+   "model": "D4_dW7",
+   "rho": 0.02,
+   "N": 1000,
+   "role": "finite-density sensitivity",
+   "size_validated": false
+  },
+  {
+   "model": "D4_dW8",
+   "rho": 0.005,
+   "N": 1000,
+   "role": "production",
+   "size_validated": true
+  },
+  {
+   "model": "D4_dW8",
+   "rho": 0.01,
+   "N": 1000,
+   "role": "finite-density sensitivity",
+   "size_validated": false
+  },
+  {
+   "model": "D4_dW8",
+   "rho": 0.02,
+   "N": 1000,
+   "role": "finite-density sensitivity",
+   "size_validated": false
+  },
+  {
+   "model": "D4_dW9",
+   "rho": 0.005,
+   "N": 1000,
+   "role": "production",
+   "size_validated": true
+  },
+  {
+   "model": "D4_dW9",
+   "rho": 0.01,
+   "N": 1000,
+   "role": "finite-density sensitivity",
+   "size_validated": false
+  },
+  {
+   "model": "D4_dW9",
+   "rho": 0.02,
+   "N": 1000,
+   "role": "finite-density sensitivity",
+   "size_validated": false
+  }
+ ],
+ "recommendation": {
+  "D2": {
+   "density": 0.005,
+   "N": 1000,
+   "size_validated": true,
+   "note": "N > 1000 equivalent within 3%",
+   "policy": "common",
+   "sensitivity_densities": [
+    0.01,
+    0.02
+   ]
+  },
+  "D3": {
+   "density": 0.005,
+   "N": 1000,
+   "size_validated": true,
+   "note": "N > 1000 equivalent within 3%",
+   "policy": "common",
+   "sensitivity_densities": [
+    0.01,
+    0.02
+   ]
+  },
+  "D4": {
+   "density": 0.005,
+   "N": 1000,
+   "size_validated": true,
+   "note": "N > 1000 equivalent within 3%",
+   "policy": "common",
+   "sensitivity_densities": [
+    0.01,
+    0.02
+   ]
+  }
+ },
+ "statepoints": [
+  {
+   "D": 2,
+   "rho": 0.005,
+   "role": "common production density",
+   "design": true,
+   "matching": true,
+   "dilute": true,
+   "converged": true,
+   "homogeneous": true,
+   "dilute_verdicts": [
+    "dilute",
+    "dilute",
+    "dilute",
+    "dilute"
+   ],
+   "max_virial_fraction_of_margin": 0.4237266612850754,
+   "verdict": "accepted (dilute)",
+   "blocking": []
+  },
+  {
+   "D": 2,
+   "rho": 0.01,
+   "role": "finite-density sensitivity",
+   "design": true,
+   "matching": true,
+   "dilute": false,
+   "converged": true,
+   "homogeneous": true,
+   "dilute_verdicts": [
+    "dilute",
+    "dilute",
+    "dilute",
+    "inconclusive"
+   ],
+   "max_virial_fraction_of_margin": 0.859428191118905,
+   "verdict": "accepted (finite-density sensitivity)",
+   "blocking": [
+    "dilute"
+   ]
+  },
+  {
+   "D": 2,
+   "rho": 0.02,
+   "role": "finite-density sensitivity",
+   "design": true,
+   "matching": true,
+   "dilute": false,
+   "converged": true,
+   "homogeneous": true,
+   "dilute_verdicts": [
+    "not dilute",
+    "not dilute",
+    "not dilute",
+    "not dilute"
+   ],
+   "max_virial_fraction_of_margin": 1.7658270516672148,
+   "verdict": "accepted (finite-density sensitivity)",
+   "blocking": [
+    "dilute"
+   ]
+  },
+  {
+   "D": 2,
+   "rho": 0.05,
+   "role": "excluded",
+   "design": true,
+   "matching": false,
+   "dilute": false,
+   "converged": false,
+   "homogeneous": false,
+   "dilute_verdicts": [
+    "not dilute",
+    "not dilute",
+    "not dilute",
+    "not dilute"
+   ],
+   "max_virial_fraction_of_margin": 4.753297048530465,
+   "verdict": "excluded",
+   "blocking": []
+  },
+  {
+   "D": 3,
+   "rho": 0.005,
+   "role": "common production density",
+   "design": true,
+   "matching": true,
+   "dilute": true,
+   "converged": true,
+   "homogeneous": true,
+   "dilute_verdicts": [
+    "dilute",
+    "dilute",
+    "dilute",
+    "dilute"
+   ],
+   "max_virial_fraction_of_margin": 0.43280119644693915,
+   "verdict": "accepted (dilute)",
+   "blocking": []
+  },
+  {
+   "D": 3,
+   "rho": 0.01,
+   "role": "finite-density sensitivity",
+   "design": true,
+   "matching": true,
+   "dilute": false,
+   "converged": true,
+   "homogeneous": true,
+   "dilute_verdicts": [
+    "dilute",
+    "inconclusive",
+    "inconclusive",
+    "inconclusive"
+   ],
+   "max_virial_fraction_of_margin": 0.8941035536314468,
+   "verdict": "accepted (finite-density sensitivity)",
+   "blocking": [
+    "dilute"
+   ]
+  },
+  {
+   "D": 3,
+   "rho": 0.02,
+   "role": "finite-density sensitivity",
+   "design": true,
+   "matching": true,
+   "dilute": false,
+   "converged": true,
+   "homogeneous": true,
+   "dilute_verdicts": [
+    "not dilute",
+    "not dilute",
+    "not dilute",
+    "not dilute"
+   ],
+   "max_virial_fraction_of_margin": 1.8934908992431576,
+   "verdict": "accepted (finite-density sensitivity)",
+   "blocking": [
+    "dilute"
+   ]
+  },
+  {
+   "D": 3,
+   "rho": 0.05,
+   "role": "excluded",
+   "design": true,
+   "matching": false,
+   "dilute": false,
+   "converged": false,
+   "homogeneous": false,
+   "dilute_verdicts": [
+    "not dilute",
+    "not dilute",
+    "not dilute",
+    "not dilute"
+   ],
+   "max_virial_fraction_of_margin": 5.407865622289663,
+   "verdict": "excluded",
+   "blocking": []
+  },
+  {
+   "D": 4,
+   "rho": 0.005,
+   "role": "common production density",
+   "design": true,
+   "matching": true,
+   "dilute": true,
+   "converged": true,
+   "homogeneous": true,
+   "dilute_verdicts": [
+    "dilute",
+    "dilute",
+    "dilute",
+    "dilute"
+   ],
+   "max_virial_fraction_of_margin": 0.45436148017506284,
+   "verdict": "accepted (dilute)",
+   "blocking": []
+  },
+  {
+   "D": 4,
+   "rho": 0.01,
+   "role": "finite-density sensitivity",
+   "design": true,
+   "matching": true,
+   "dilute": false,
+   "converged": true,
+   "homogeneous": true,
+   "dilute_verdicts": [
+    "inconclusive",
+    "not dilute",
+    "inconclusive",
+    "dilute"
+   ],
+   "max_virial_fraction_of_margin": 0.9710598453120944,
+   "verdict": "accepted (finite-density sensitivity)",
+   "blocking": [
+    "dilute"
+   ]
+  },
+  {
+   "D": 4,
+   "rho": 0.02,
+   "role": "finite-density sensitivity",
+   "design": true,
+   "matching": true,
+   "dilute": false,
+   "converged": true,
+   "homogeneous": true,
+   "dilute_verdicts": [
+    "not dilute",
+    "not dilute",
+    "not dilute",
+    "not dilute"
+   ],
+   "max_virial_fraction_of_margin": 2.1485807192970663,
+   "verdict": "accepted (finite-density sensitivity)",
+   "blocking": [
+    "dilute"
+   ]
+  },
+  {
+   "D": 4,
+   "rho": 0.05,
+   "role": "excluded",
+   "design": true,
+   "matching": false,
+   "dilute": false,
+   "converged": false,
+   "homogeneous": false,
+   "dilute_verdicts": [
+    "not dilute",
+    "not dilute",
+    "not dilute",
+    "not dilute"
+   ],
+   "max_virial_fraction_of_margin": 6.470989630001617,
+   "verdict": "excluded",
+   "blocking": []
+  }
+ ],
+ "design": {
+  "D2_dW6.5": {
+   "verdict": "equivalent",
+   "intercept": {
+    "est": 0.0008349831565455175,
+    "se": 0.005612731148128879,
+    "dof": 50,
+    "ci90": [
+     -0.008573076793948111,
+     0.010243043107039145
+    ],
+    "ci95": [
+     -0.010442116266275026,
+     0.01211208257936606
+    ]
+   }
+  },
+  "D2_dW7": {
+   "verdict": "equivalent",
+   "intercept": {
+    "est": 0.0024987022210553184,
+    "se": 0.005852259063535129,
+    "dof": 48,
+    "ci90": [
+     -0.007318462358024861,
+     0.012315866800135498
+    ],
+    "ci95": [
+     -0.00927165382047971,
+     0.014269058262590346
+    ]
+   }
+  },
+  "D2_dW8": {
+   "verdict": "equivalent",
+   "intercept": {
+    "est": -0.0005249387357372645,
+    "se": 0.005842570052260345,
+    "dof": 48,
+    "ci90": [
+     -0.010325849998403993,
+     0.009275972526929466
+    ],
+    "ci95": [
+     -0.012275807753345885,
+     0.011225930281871355
+    ]
+   }
+  },
+  "D2_dW9": {
+   "verdict": "equivalent",
+   "intercept": {
+    "est": 0.0014477202590234932,
+    "se": 0.006611831765196335,
+    "dof": 33,
+    "ci90": [
+     -0.00974130231453376,
+     0.012636742832580747
+    ],
+    "ci95": [
+     -0.012004352005075958,
+     0.014899792523122945
+    ]
+   }
+  },
+  "D3_dW6.5": {
+   "verdict": "equivalent",
+   "intercept": {
+    "est": -0.008730056358247003,
+    "se": 0.005242868087678297,
+    "dof": 44,
+    "ci90": [
+     -0.017540457867404578,
+     8.034515091057126e-05
+    ],
+    "ci95": [
+     -0.01929920179863484,
+     0.0018390890821408361
+    ]
+   }
+  },
+  "D3_dW7": {
+   "verdict": "equivalent",
+   "intercept": {
+    "est": 0.0014627245420618992,
+    "se": 0.005873049966074233,
+    "dof": 30,
+    "ci90": [
+     -0.008503841250366075,
+     0.011429290334489873
+    ],
+    "ci95": [
+     -0.010530043488661683,
+     0.013455492572785482
+    ]
+   }
+  },
+  "D3_dW8": {
+   "verdict": "equivalent",
+   "intercept": {
+    "est": 0.007344578795310535,
+    "se": 0.006168624478064178,
+    "dof": 15,
+    "ci90": [
+     -0.003469019914735968,
+     0.01815817750535704
+    ],
+    "ci95": [
+     -0.005800759967444226,
+     0.0204899175580653
+    ]
+   }
+  },
+  "D3_dW9": {
+   "verdict": "equivalent",
+   "intercept": {
+    "est": 0.0032738818634318392,
+    "se": 0.00493011566029113,
+    "dof": 33,
+    "ci90": [
+     -0.005069218410779014,
+     0.011616982137642692
+    ],
+    "ci95": [
+     -0.0067566625435968395,
+     0.013304426270460518
+    ]
+   }
+  },
+  "D4_dW6.5": {
+   "verdict": "equivalent",
+   "intercept": {
+    "est": -0.012853150743008303,
+    "se": 0.004368493996859519,
+    "dof": 15,
+    "ci90": [
+     -0.020511120719503038,
+     -0.005195180766513568
+    ],
+    "ci95": [
+     -0.022162411450315937,
+     -0.003543890035700669
+    ]
+   }
+  },
+  "D4_dW7": {
+   "verdict": "equivalent",
+   "intercept": {
+    "est": -0.008611883495642451,
+    "se": 0.005943473112722874,
+    "dof": 13,
+    "ci90": [
+     -0.01913777437827466,
+     0.0019140073869897585
+    ],
+    "ci95": [
+     -0.02144978541912386,
+     0.004226018427838957
+    ]
+   }
+  },
+  "D4_dW8": {
+   "verdict": "equivalent",
+   "intercept": {
+    "est": -0.005897949524953958,
+    "se": 0.003842899054542724,
+    "dof": 21,
+    "ci90": [
+     -0.012511578797821986,
+     0.0007156797479140695
+    ],
+    "ci95": [
+     -0.013891179558402824,
+     0.0020952805084949074
+    ]
+   }
+  },
+  "D4_dW9": {
+   "verdict": "equivalent",
+   "intercept": {
+    "est": -0.009527340961717343,
+    "se": 0.00544961703645575,
+    "dof": 18,
+    "ci90": [
+     -0.018976976902931614,
+     -7.770502050307229e-05
+    ],
+    "ci95": [
+     -0.020976986355310874,
+     0.0019223044318761873
+    ]
+   }
+  }
+ },
+ "equilibrium_reference": "pipeline/results/stage1/equilibrium_reference.json",
+ "superseded": {
+  "criteria": {
+   "k_tol": 0.05,
+   "min_neff": 200,
+   "trimer_max": 0.001,
+   "homogeneity_factor": 2.0
+  },
+  "approved": 7,
+  "rejected": 41
+ },
+ "time": "2026-12-21T17:33:28",
+ "git_commit": "a02b2c4b7da1d00d6a1241c757fd21182d76c6c9",
+ "summary": "pipeline/results/stage1/summary.json",
+ "virial": "pipeline/models/virial_mixture.json"
+}

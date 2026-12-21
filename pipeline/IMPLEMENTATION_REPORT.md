@@ -259,6 +259,24 @@ difference equals the observed one (D4_dW7/D4_dW8 at 0.005: 0.0058 per
 state; the general 0.005 target is tighter, so D4_dW8 goes from 4 to ~16
 replicas, D4_dW6.5 to ~10, D4_dW9 to ~8).
 
+**Final Stage 1 (December 21; rounds 5-7, commit 2567202).** With the
+block-error inflation fixed at 1.0926 (frozen before rounds 5-7, no longer
+recomputed) every one of the 12 models passes at ρ* = 0.005: design
+equivalence (intercepts −0.013 … +0.007), barrier matching in all three
+families (all 18 pairs, 90 % CIs within ±0.021), dilute gas (K_app/K − 1 =
++0.017 … +0.028, every 90 % CI inside ±5 %; Z likewise), convergence
+(min n_eff ≥ 203, replica p ≥ 0.017) and homogeneity; finite size N = 512
+and 2000 (and 256 for D3) equivalent to 1000 within ±3 % for D2/D3/D4_dW7. `gates/stage1.json`
+is written with `ready_for_stage2 = true` (methodology "2026-12-21 final
+(frozen)", pinned by `test_the_validation_methodology_is_frozen`).
+Sensitivity, disclosed in section 3a and the change log of
+`validation_report.md`: the inflation recomputed from all data is 1.0534
+(variance ratio 1.110); with it D3_dW6.5 at ρ* = 0.005 fails the replica-
+consistency test (p = 0.0094 < 0.01; 24 replicas, no single outlier) and
+Stage 1 would not be ready. The fixed, larger inflation makes that test
+more lenient (and the interval tests stricter); it is the only verdict that
+depends on the choice. No further Stage-1 extension is planned.
+
 **Stage 2 pilot campaign (prepared, not run).** `./full.sh submit-s2`
 (after the gate is written) runs the 12 models at ρ* = 0.005, N = 1000,
 Δt* = 5e-5, 4 replicas from distinct MC states, plus the size series of
@@ -266,8 +284,15 @@ D2/D3/D4_dW7 at N = 2000, 4096, 8000 (larger boxes from 2³ copies of an MC
 state), and lengthens unresolved pilots in rounds (stage2.py extend-md;
 patchy_md now continues a completed MD run whose last stage is lengthened,
 bit-identically; the checkpoint of a finished run keeps its open bond
-events uncensored for that purpose). First round ≈ 140 core-hours by the
-local benchmark; the per-replica budget is 250 core-hours. Methodology
+events uncensored for that purpose). `stage2.py prepare --dry-run` on the committed results: 84 pilots (12
+models × 4 replicas at N = 1000, T* = 1, ρ* = 0.005, Δt* = 5e-5, plus 36
+size-series pilots), first round ≈ 170 core-hours by the local benchmark;
+the per-replica budget is 250 core-hours. The Stage-2 report adds an
+estimate of the Stage-3 production cost from the pilots (≥ 50 τ_chem and
+the 5 % Green-Kubo target with 5 replicas); the a-priori estimate from the
+database (`stage2.py estimate`, before any pilot) is ≈ 5,100 core-hours for
+the 12 models with the database τ_chem and ≈ 77,000 if τ_chem is 15× the
+database value, as the earlier D3_dW7 pilot at ρ* = 0.01 suggested. Methodology
 changes relative to the earlier Stage-2 design, all fixed before any
 Stage-2 data: (i) the NVE equilibration no longer scales with τ_chem
 (max(200, 10 collision times); the MC initial state already has the

@@ -196,6 +196,20 @@ def mc_states(mid, rho):
     return {n: [p for _, p in sorted(v)] for n, v in out.items()}
 
 
+SUMMARY1 = os.path.join(HERE, "results", "stage1", "summary.json")
+
+
+def mc_states_from_summary(mid, rho):
+    """The completed Stage-1 MC runs of the committed summary (for the dry
+    run, where the runs themselves are not on this machine)."""
+    out = {}
+    if os.path.exists(SUMMARY1):
+        for r in io.read_json(SUMMARY1).get("equilibrium", []):
+            if r.get("model") == mid and abs(r.get("rho", -1) - rho) < 1e-12:
+                out.setdefault(int(r["N"]), []).append(r["run"])
+    return {n: sorted(v, key=lambda x: int(x.rsplit("_r", 1)[1])) for n, v in out.items()}
+
+
 def pilot_plan(approved, a):
     """(model, rho, N, purpose) of the campaign: the production states and
     the size series of the size models at the production density."""
@@ -219,11 +233,11 @@ def cmd_prepare(a):
     dt = a.dt or (g["dt"] if g else None)
     if dt is None:
         raise SystemExit("no time step: give --dt or pass the Stage-1 gate")
-    tasks = []
+    tasks, plan_rows = [], []
     for mid, rho, n, purpose in pilot_plan(approved, a):
         m = io.model(db, mid)
         st = min(m["states"], key=lambda x: abs(x["rho"] - rho))
-        avail = mc_states(mid, rho)
+        avail = mc_states(mid, rho) if not a.dry_run else mc_states_from_summary(mid, rho)
         t = pilot2.tiling(n, avail)
         if t is None:
             print(f"skip {mid} rho {rho} N {n}: no Stage-1 MC state of N, N/8 or N/27 monomers", file=sys.stderr)
@@ -245,6 +259,9 @@ def cmd_prepare(a):
             cfg = wf.md_config(m, rho, n, dt, rep, stages, sampling=sampling(m, dt),
                                init={"from": "state", "path": "", "keep_velocities": False})
             d = sdir("pilot", cfg["id"])
+            if a.dry_run:
+                plan_rows.append((mid, rho, n, purpose, rep, k, t_eq, t_prod, cfg["temperature"], run_hours(cfg)))
+                continue
             if os.path.exists(os.path.join(d, "status.json")):
                 # started (possibly extended): keep its input
                 cfg = io.read_json(os.path.join(d, "config.json"))
@@ -262,6 +279,20 @@ def cmd_prepare(a):
                     "tiling": k, "tau_chem_estimate": tau, "tau_scale": a.tau_scale, "t_eq": t_eq,
                     "t_prod": t_prod, "t_max_cap": a.t_max})
             tasks.append({"kind": "md", "dir": d, "input": "config.json", "hours": run_hours(cfg)})
+    if a.dry_run:
+        print(f"dry run (nothing written; MC states from {SUMMARY1}): dt* = {dt:g}", file=sys.stderr)
+        print(f"{'model':10s} {'rho':>6s} {'N':>5s} {'purpose':12s} {'reps':>4s} {'tiled':>5s} {'T*':>4s} "
+              f"{'t_eq':>6s} {'t_prod':>8s} {'core-h/rep':>10s}")
+        by = {}
+        for r in plan_rows:
+            by.setdefault(r[:4], []).append(r)
+        for (mid, rho, n, purpose), rs in by.items():
+            r = rs[0]
+            print(f"{mid:10s} {rho:6g} {n:5d} {purpose:12s} {len(rs):4d} {'2^3' if r[5] == 2 else '-':>5s} "
+                  f"{r[8]:4g} {r[6]:6.0f} {r[7]:8.0f} {r[9]:10.1f}")
+        print(f"{len(plan_rows)} pilots, first round {sum(r[9] for r in plan_rows):.0f} core-hours "
+              "(benchmark table; the cluster measures its own)")
+        return 0
     if not tasks:
         raise SystemExit("no pilots: no approved states with Stage-1 MC states under " + wf.ROOT)
     p = wf.write_tasks(STAGE, a.campaign, tasks)
@@ -495,7 +526,8 @@ def aggregate(rs, m, dirs, ref=None):
     transport["D"] = {"value": Dv["mean"], "sem": Dv["sem"], "n": Dv["n"], "converged": Dv["n"] >= 2}
     Kmd = replica_ci([r.get("K_md") for r in rs])
     wall = [r.get("wall_seconds") for r in rs if r.get("wall_seconds")]
-    e = {"model": m["id"], "D": m["family_D"], "dW": m["dW_target"], "rho": rho, "N": n, "replicas": len(rs),
+    e = {"model": m["id"], "D": m["family_D"], "dW": m["dW_target"], "rho": rho, "N": n, "dt": rs[0]["dt"],
+         "replicas": len(rs),
          "duration_total": sum(r["duration"] for r in rs), "kinetics": k,
          "class": kin.classify(k, CRITERIA["min_events"], CRITERIA["min_tau"], run_per_replica),
          "stable_lag": stb.get("plateau_lag"), "kf_stable": stb.get("kf", float("nan")),
@@ -811,11 +843,34 @@ def report_pilot_sections(summary):
                         why = "pilots unresolved" if n in o.get("unresolved_pilots", []) else "no estimate"
                         L.append(f"| {rho} | {mid} | {n} | {q} | - | - | {why} |")
             L.append(f"| {rho} | {mid} | all | | | | **{o['verdict']}** |")
-    L += ["", "## Cost", "", "| model | rho* | N | seconds/step | core-h per replica used | run/replica |",
+    L += ["", "## Cost of the pilots", "", "| model | rho* | N | seconds/step | core-h per replica used | run/replica |",
           "|---|---|---|---|---|---|"]
     for e in summary["states"]:
         L.append(f"| {e['model']} | {e['rho']:g} | {e['N']} | {e['seconds_per_step']:.3g} | "
                  f"{_f(e.get('core_hours_per_replica_used'), '.1f')} | {e['duration_total'] / e['replicas']:.4g} |")
+    n_ref = summary.get("n_ref", 1000)
+    L += ["", "## Estimated Stage-3 production cost", "",
+          f"Per production state (N = {n_ref}): production length per replica = max({CRITERIA['prod_tau']} "
+          f"tau_chem, the length that brings the Green-Kubo relative error to {CRITERIA['target_rel_err']:.0%} "
+          f"with {CRITERIA['replicas']} replicas, scaled from the pilot scatter as 1/sqrt(T)); cost at the "
+          "measured seconds per step. An estimate from the pilots, not a plan: states with open requirements "
+          "are marked and their numbers rest on unresolved quantities.", "",
+          "| model | t_prod/replica | from tau_chem | from GK error | core-h/replica | core-h total | "
+          "T drift ok | open requirements |", "|---|---|---|---|---|---|---|---|"]
+    tot = 0.0
+    for e in summary["states"]:
+        if e["N"] != n_ref:
+            continue
+        try:
+            pl = production_plan(e, CRITERIA, e.get("dt") or 5e-5)
+        except Exception as ex:  # no usable pilot numbers
+            L.append(f"| {e['model']} | - | - | - | - | - | - | plan failed: {ex!r} |")
+            continue
+        tot += pl["core_hours"] if pl["core_hours"] == pl["core_hours"] else 0.0
+        L.append(f"| {e['model']} | {pl['t_production']:.3g} | {pl['t_from_tau']:.3g} | {pl['t_from_error']:.3g} | "
+                 f"{pl['core_hours_per_replica']:.0f} | {pl['core_hours']:.0f} | {'yes' if pl['drift_ok'] else 'no'} | "
+                 f"{'; '.join(e.get('open_requirements') or []) or '-'} |")
+    L += ["", f"Total: {tot:.0f} core-hours ({CRITERIA['replicas']} replicas per state)."]
     return L
 
 
@@ -859,6 +914,8 @@ def main(argv=None):
                    help="also the finite-density sensitivity states of the Stage-1 gate")
     p.add_argument("--allow-ungated", action="store_true")
     p.add_argument("--campaign", default="pilot")
+    p.add_argument("--dry-run", action="store_true",
+                   help="print the campaign (MC states from results/stage1/summary.json); write nothing")
     p = sub.add_parser("extend-md", parents=[common])
     p.add_argument("--campaign", required=True)
     p.add_argument("--n-ref", type=int, default=1000)

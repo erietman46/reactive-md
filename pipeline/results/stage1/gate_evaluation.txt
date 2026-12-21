@@ -1,33 +1,33 @@
 Stage 1 validation (revised criteria, patchy/gate1.py)
 1. potential design: zero-density K/K_design - 1 (90 % CI, margin +-3 %)
-   D2_dW6.5   +0.0007 [-0.0086, +0.0100]  equivalent
-   D2_dW7     +0.0025 [-0.0073, +0.0122]  equivalent
-   D2_dW8     -0.0005 [-0.0102, +0.0091]  equivalent
-   D2_dW9     +0.0014 [-0.0093, +0.0122]  equivalent
+   D2_dW6.5   +0.0008 [-0.0086, +0.0102]  equivalent
+   D2_dW7     +0.0025 [-0.0073, +0.0123]  equivalent
+   D2_dW8     -0.0005 [-0.0103, +0.0093]  equivalent
+   D2_dW9     +0.0014 [-0.0097, +0.0126]  equivalent
    D3_dW6.5   -0.0087 [-0.0175, +0.0001]  equivalent
-   D3_dW7     +0.0014 [-0.0085, +0.0113]  equivalent
-   D3_dW8     +0.0074 [-0.0031, +0.0179]  equivalent
-   D3_dW9     +0.0033 [-0.0050, +0.0116]  equivalent
-   D4_dW6.5   -0.0130 [-0.0207, -0.0054]  equivalent
-   D4_dW7     -0.0086 [-0.0188, +0.0015]  equivalent
-   D4_dW8     -0.0059 [-0.0125, +0.0006]  equivalent
+   D3_dW7     +0.0015 [-0.0085, +0.0114]  equivalent
+   D3_dW8     +0.0073 [-0.0035, +0.0182]  equivalent
+   D3_dW9     +0.0033 [-0.0051, +0.0116]  equivalent
+   D4_dW6.5   -0.0129 [-0.0205, -0.0052]  equivalent
+   D4_dW7     -0.0086 [-0.0191, +0.0019]  equivalent
+   D4_dW8     -0.0059 [-0.0125, +0.0007]  equivalent
    D4_dW9     -0.0095 [-0.0190, -0.0001]  equivalent
    barrier matching (all six pairs equivalent within +-3 %):
-   D2_rho0.005    pairs equivalent 6/6, chi2 p 0.91  passed
+   D2_rho0.005    pairs equivalent 6/6, chi2 p 0.92  passed
    D2_rho0.01     pairs equivalent 6/6, chi2 p 0.98  passed
-   D2_rho0.02     pairs equivalent 6/6, chi2 p 0.29  passed
-   D3_rho0.005    pairs equivalent 6/6, chi2 p 0.53  passed
+   D2_rho0.02     pairs equivalent 6/6, chi2 p 0.31  passed
+   D3_rho0.005    pairs equivalent 6/6, chi2 p 0.54  passed
    D3_rho0.01     pairs equivalent 6/6, chi2 p 0.77  passed
-   D3_rho0.02     pairs equivalent 6/6, chi2 p 0.47  passed
-   D4_rho0.005    pairs equivalent 6/6, chi2 p 0.73  passed
-   D4_rho0.01     pairs equivalent 6/6, chi2 p 0.30  passed
-   D4_rho0.02     pairs equivalent 6/6, chi2 p 0.50  passed
+   D3_rho0.02     pairs equivalent 6/6, chi2 p 0.49  passed
+   D4_rho0.005    pairs equivalent 6/6, chi2 p 0.74  passed
+   D4_rho0.01     pairs equivalent 6/6, chi2 p 0.32  passed
+   D4_rho0.02     pairs equivalent 6/6, chi2 p 0.53  passed
 2. state points (design, matching, convergence, homogeneity, dilute gas +-5 %):
    D2 rho 0.005  common production density   accepted (dilute)
    D2 rho 0.01   finite-density sensitivity  accepted (finite-density sensitivity)  (not shown: dilute)
    D2 rho 0.02   finite-density sensitivity  accepted (finite-density sensitivity)  (not shown: dilute)
    D2 rho 0.05   excluded                    excluded
-   D3 rho 0.005  common production density   rejected  (not shown: converged)
+   D3 rho 0.005  common production density   accepted (dilute)
    D3 rho 0.01   finite-density sensitivity  accepted (finite-density sensitivity)  (not shown: dilute)
    D3 rho 0.02   finite-density sensitivity  accepted (finite-density sensitivity)  (not shown: dilute)
    D3 rho 0.05   excluded                    excluded
@@ -37,10 +37,13 @@ Stage 1 validation (revised criteria, patchy/gate1.py)
    D4 rho 0.05   excluded                    excluded
 3. recommendation:
    D2: rho* 0.005, N 1000 (N > 1000 equivalent within 3%); sensitivity: 0.01, 0.02
-   D3: rho* None, N None (rho* = 0.005 not accepted as dilute for this family); sensitivity: -
+   D3: rho* 0.005, N 1000 (N > 1000 equivalent within 3%); sensitivity: 0.01, 0.02
    D4: rho* 0.005, N 1000 (N > 1000 equivalent within 3%); sensitivity: 0.01, 0.02
    (density policy: common, rho* = 0.005)
+block-error inflation: fixed 1.0926 (frozen 2026-12-21); recomputed from these data 1.0534 (variance ratio 1.110)
+   sensitivity (recomputed instead of fixed): replica tests changed: D3_dW6.5_rho0.005; state points changed: D3 rho 0.005 (accepted (dilute) -> rejected); ready: True -> False
 time step: 5e-05; verification passed: True
 superseded single criterion: approved 7, rejected 41
-ready for Stage 2: False
-report -> /scratch/erietman/reactive-md-runs/patchy-pipeline/stage1/validation_report.md
+ready for Stage 2: True
+report -> pipeline/results/stage1/validation_report.md
+gate -> pipeline/gates/stage1.json (ready_for_stage2 = True)

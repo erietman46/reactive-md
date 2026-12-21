@@ -225,6 +225,11 @@ The pilot campaign (2026-12-21, common-density policy; `patchy/pilot2.py`):
   replicas) and its cost, `"reviewed": false` until a person reviews it.
   Stage 3 is not started from an unreviewed matrix.
 
+`prepare --dry-run` prints the campaign (states, N, replicas, tiling,
+durations, core-hours) from the committed Stage-1 results without writing
+anything. `collect` also estimates the Stage-3 production cost per state
+from the pilots.
+
 `estimate` (no pilot data) is the a-priori cost at the common density from
 the database τ_chem estimates (`--tau-scale` for the pilot/database ratio).
 `prepare` refuses to run without a Stage-1 gate that is `ready_for_stage2`
@@ -356,6 +361,12 @@ the runs to extend or add and a check job), then collect, the two-part
 evaluation and the copy of the results (`S1_EXTEND_ARGS` adds arguments to
 `extend-mc`, e.g. `--max-replicas 8`; running it again continues the
 round numbering, up to four more rounds);
+The validation methodology is frozen ("2026-12-21 final"): the block-error
+inflation is fixed at 1.0926 (the recomputed calibration and its effect on
+every verdict are reported, section 3a of `validation_report.md`), and
+`tests/test_stage1_validation.py::test_the_validation_methodology_is_frozen`
+pins every criterion. `stage1.py gate --from-results` evaluates the
+committed `results/stage1` (how the final gate was written);
 `gate-s1` uses the common density policy by default (2026-12-21: ρ* = 0.005
 is the production density of all 12 models; `--density-policy per-family`
 gives the earlier densest-per-family choice for comparison);

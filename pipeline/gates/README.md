@@ -8,10 +8,15 @@ cost. Stage 2 refuses to prepare runs without an approved Stage-1 gate, and
 Stage 3 refuses a Stage-2 matrix that has not been marked `"reviewed": true`
 by a person. Commit these files: they are the provenance of every later run.
 
-No gate file is committed yet: the local pilots of this repository are not
-a substitute for the Stage-1 cluster campaign, and the first DelftBlue
-campaign (archived in `results/stage1/archive/2026-12-19_initial/`) did not
-pass the revised validation before its MC extension.
+`stage1.json` is committed (2026-12-21): the final Stage-1 gate, evaluated
+with `stage1.py gate --from-results --write` from the committed results of
+extension rounds 1-7 (`results/stage1/summary.json`), methodology "2026-12-21
+final (frozen)", common density policy, block-error inflation fixed at
+1.0926. All 12 models are approved at ρ* = 0.005, N = 1000, Δt* = 5e-5
+(role `production`), with ρ* = 0.01 and 0.02 as finite-density sensitivity
+entries. The first DelftBlue campaign (single criterion) is archived in
+`results/stage1/archive/2026-12-19_initial/`. `stage2.json` does not exist
+yet (written after the Stage-2 pilots).
 
 Since 2026-12-20 `stage1.json` records the revised two-part validation
 (`criteria_version`), the approved production states with their density,

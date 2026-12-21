@@ -58,6 +58,14 @@ def roles_for(policy, density=None):
         r[density] = "common production density"
     return r
 FIT_DENSITIES = (0.005, 0.01, 0.02)
+# The block-error inflation, frozen (decision of 2026-12-21, taken before extension rounds 5-7): the global
+# calibration of the extended campaign (commit e2a523a; variance ratio 1.1938, sqrt = 1.09263) rounded to
+# four decimals. It is no longer recomputed at each evaluation; the recomputed calibration is reported as a
+# diagnostic with the sensitivity of every verdict to it (inflation_sensitivity). A larger inflation widens
+# the intervals of the design, matching, dilute-gas and finite-size tests (stricter) but makes the replica-
+# consistency test more lenient (the replicas are compared with larger errors).
+FIXED_INFLATION = 1.0926
+METHODOLOGY = "2026-12-21 final (frozen)"
 FAMILIES = (2, 3, 4)
 BARRIERS = (6.5, 7.0, 8.0, 9.0)
 N_REF = 1000
@@ -469,18 +477,20 @@ def finite_size(pooled, model_id, rho):
 # ------------------------------------------------------------------ the whole evaluation
 
 def evaluate(rows, db_models, coeffs, timestep_summary=None, verification_passed=False, policy="common",
-             density=PRODUCTION_DENSITY):
+             density=PRODUCTION_DENSITY, inflation=FIXED_INFLATION):
     """rows: summary['equilibrium']; db_models: {id: model}; coeffs: {id: virial
     coefficients}. Returns the design and state-point tables, the equilibrium
     reference, the finite-size checks, the production recommendation and the
-    readiness for Stage 2."""
+    readiness for Stage 2. inflation: the factor on every block error (the
+    frozen FIXED_INFLATION; None: recomputed from these data, the procedure
+    until the freeze, kept for the sensitivity analysis)."""
     pooled = pool_all(rows)
     # the block errors of single runs against the scatter of the replicas,
-    # over all states: if the scatter is larger, every block error is scaled
-    # up by the square root of the ratio (never down)
+    # over all states (reported in every evaluation as a diagnostic)
     calib = global_replica_calibration(pooled)
-    inflate = math.sqrt(max(1.0, calib.get("variance_ratio", 1.0)))
-    if inflate > 1.0:
+    recomputed = math.sqrt(max(1.0, calib.get("variance_ratio", 1.0)))
+    inflate = recomputed if inflation is None else float(inflation)
+    if inflate != 1.0:
         pooled = pool_all(rows, inflate)
     models_in = sorted({m for (m, _, _) in pooled}, key=lambda s: (int(s[1:s.index('_')]), float(s.split('dW')[1])))
     design = {m: extrapolate(m, pooled, coeffs) for m in models_in}
@@ -552,7 +562,9 @@ def evaluate(rows, db_models, coeffs, timestep_summary=None, verification_passed
     return {"margins": MARGINS, "convergence_criteria": CONVERGENCE, "homogeneity_criteria": HOMOGENEITY,
             "roles": {str(k): v for k, v in roles.items()}, "density_policy": policy,
             "production_density": density if policy == "common" else None, "design": design, "matching": matching, "dilute": dil,
-            "pooled_convergence": pconv, "replica_calibration": dict(calib, block_error_inflation=inflate), "finite_size": fs, "statepoints": statepoints, "equilibrium_reference": reference,
+            "pooled_convergence": pconv, "replica_calibration": dict(calib, block_error_inflation=inflate, recomputed_inflation=recomputed,
+                                         inflation_policy="recomputed" if inflation is None else "fixed"),
+            "methodology": METHODOLOGY, "finite_size": fs, "statepoints": statepoints, "equilibrium_reference": reference,
             "recommendation": rec, "dt": timestep_summary.get("dt") if timestep_summary else None,
             "verification_passed": verification_passed, "ready_for_stage2": ready}
 
@@ -610,8 +622,21 @@ def recommend(statepoints, fs, policy="common", density=PRODUCTION_DENSITY):
             dens = next((rho for rho in (0.01, 0.005) if dilute_ok(D, rho)), None)
         series = [v for v in fs.values() if v["model"].startswith(f"D{D}_") and dens is not None and v["rho"] == dens]
         if dens is None:
-            size, ok, why = None, False, (f"rho* = {density} not accepted as dilute for this family"
-                                          if policy == "common" else "no accepted dilute state point")
+            sp = by[D].get(density) if policy == "common" else None
+            if sp is None:
+                why = (f"no state point at rho* = {density}" if policy == "common"
+                       else "no accepted dilute state point")
+            elif sp["verdict"] == "rejected":
+                words = {"design": "potential design", "matching": "barrier matching", "converged": "convergence",
+                         "homogeneous": "homogeneity", "dilute": "dilute gas"}
+                why = (f"rho* = {density} rejected: {', '.join(words.get(b, b) for b in sp.get('blocking') or [])} "
+                       "not shown (state-point table); not a dilute-gas failure" if "dilute" not in
+                       (sp.get("blocking") or []) else
+                       f"rho* = {density} rejected: {', '.join(words.get(b, b) for b in sp.get('blocking') or [])} "
+                       "not shown (state-point table)")
+            else:
+                why = f"rho* = {density}: {sp['verdict']}"
+            size, ok = None, False
         elif not series:
             size, ok, why = N_REF, False, f"no finite-size series for D{D} at rho* = {dens}"
         elif any(x["any_different"] for x in series):
@@ -626,3 +651,35 @@ def recommend(statepoints, fs, policy="common", density=PRODUCTION_DENSITY):
         out[f"D{D}"] = {"density": dens, "N": size, "size_validated": ok, "note": why, "policy": policy,
                         "sensitivity_densities": sens}
     return out
+
+
+def inflation_sensitivity(fixed, recomputed):
+    """The verdicts of two evaluations of the same data, with the frozen and
+    the recomputed block-error inflation: per state the replica-consistency
+    p-value under each, and every state-point verdict, recommendation and the
+    readiness that differ."""
+    def rp(v):
+        return {k: c.get("replica_p") for k, c in v["pooled_convergence"].items()}
+    pf, pr = rp(fixed), rp(recomputed)
+    thr = CONVERGENCE["replica_p"]
+    states = []
+    for k in sorted(pf):
+        a, b = pf[k], pr.get(k)
+        if a is None or b is None:
+            continue
+        states.append({"state": k, "p_fixed": a, "p_recomputed": b,
+                       "passes_fixed": bool(a >= thr), "passes_recomputed": bool(b >= thr)})
+    sp = {(x["D"], x["rho"]): x["verdict"] for x in recomputed["statepoints"]}
+    diff_sp = [{"D": x["D"], "rho": x["rho"], "fixed": x["verdict"], "recomputed": sp.get((x["D"], x["rho"]))}
+               for x in fixed["statepoints"] if sp.get((x["D"], x["rho"])) != x["verdict"]]
+    diff_rec = {f: {"fixed": r["density"], "recomputed": recomputed["recommendation"].get(f, {}).get("density")}
+                for f, r in fixed["recommendation"].items()
+                if recomputed["recommendation"].get(f, {}).get("density") != r["density"]}
+    return {"fixed_inflation": fixed["replica_calibration"]["block_error_inflation"],
+            "recomputed_inflation": recomputed["replica_calibration"]["block_error_inflation"],
+            "variance_ratio": fixed["replica_calibration"].get("variance_ratio"),
+            "calibration_p": fixed["replica_calibration"].get("p"),
+            "replica_tests": states,
+            "replica_verdicts_changed": [x["state"] for x in states if x["passes_fixed"] != x["passes_recomputed"]],
+            "statepoints_changed": diff_sp, "recommendation_changed": diff_rec,
+            "ready_fixed": fixed["ready_for_stage2"], "ready_recomputed": recomputed["ready_for_stage2"]}

@@ -38,6 +38,13 @@ CHANGES = [
      "evaluation of the extended campaign (so decided after seeing the data): with estimated errors Q is not "
      "chi-squared (null mean ~15/13 per dof, heavier tail); the chi-squared p-values rejected 4 of 57 consistent-"
      "looking states at 1 %."),
+    ("2026-12-21", "Block-error inflation recomputed from the data at every evaluation (1.0926 on the extended "
+     "campaign e2a523a; 1.0534 after rounds 5-7)", "Fixed at 1.0926 and no longer recomputed; the recomputed value "
+     "and the effect of using it on every verdict are reported (section 3a)",
+     "Decision of the investigator, taken before rounds 5-7 (\"retain the 1.09 inflation\"). Disclosed: the fixed "
+     "value makes the replica-consistency test more lenient than the recomputed one (and the interval tests "
+     "stricter); with it D3_dW6.5 at rho* = 0.005 passes the replica test (p = 0.017), with the recomputed value "
+     "it fails (p = 0.0094 < 0.01), and Stage 1 is then not ready. Methodology frozen from here on."),
     ("2026-12-21", "Block errors used as estimated", "Block errors scaled by the global calibration against the "
      "replica scatter (variance ratio, if above 1)", "Stricter: over all states the replicas scatter ~19 % more "
      "(in variance) than the block errors predict."),
@@ -150,7 +157,18 @@ def markdown(g, legacy=None, summary=None):
           f"across replicas: Cochran's Q consistency p >= {gate1.CONVERGENCE['replica_p']}, its null distribution "
           "simulated with the per-run block errors treated as the 15-degree-of-freedom estimates they are.", ""]
     rc = g.get("replica_calibration") or {}
-    if rc:
+    if rc and rc.get("inflation_policy") == "fixed":
+        L += [f"Block-error inflation: **fixed at {rc['block_error_inflation']:.4f}** (frozen on 2026-12-21, before "
+              "extension rounds 5-7, from the global calibration of the extended campaign e2a523a: variance "
+              "ratio 1.1938). Every block error is scaled by it before pooling and testing; it is not recomputed. "
+              f"The global calibration of these data, reported as a diagnostic: Q/dof = {rc['q_over_dof']:.3f} "
+              f"against {rc['null_q_over_dof']:.3f} expected for consistent replicas ({rc['dof']} dof, "
+              f"p = {rc['p']:.3g}), variance ratio {rc['variance_ratio']:.3f}, i.e. a recomputed inflation of "
+              f"{rc['recomputed_inflation']:.4f}. The larger fixed inflation widens the intervals of the design, "
+              "matching, dilute-gas and finite-size tests (stricter), but makes the replica-consistency test "
+              "**more lenient** (the replicas are compared with larger errors); its effect on every verdict is "
+              "given in section 3a.", ""]
+    elif rc:
         L += [f"Global calibration over all states (rho* <= 0.02): Q/dof = {rc['q_over_dof']:.3f} against "
               f"{rc['null_q_over_dof']:.3f} expected for consistent replicas ({rc['dof']} dof, p = {rc['p']:.3g}): "
               f"the replica scatter exceeds the per-run block errors by a variance factor "
@@ -164,6 +182,35 @@ def markdown(g, legacy=None, summary=None):
         L.append(f"| {d['model']} | {d['rho']:g} | {c.get('min_neff', float('nan')):.0f} | "
                  f"{f(c.get('max_equil_z'), 1, False)} | {c.get('sem_ratio_range', '-')} | "
                  f"{f(c.get('replica_p'), 2, False)} | {'yes' if d['convergence']['passed'] else 'no'} |")
+
+    # ---- sensitivity to the inflation
+    sens = g.get("inflation_sensitivity")
+    if sens:
+        thr = gate1.CONVERGENCE["replica_p"]
+        L += ["", "### 3a. Sensitivity to the block-error inflation", "",
+              f"The same data evaluated with the fixed inflation {sens['fixed_inflation']:.4f} and with the "
+              f"inflation recomputed from these data ({sens['recomputed_inflation']:.4f}, the procedure before "
+              f"the freeze). Replica-consistency threshold p >= {thr}. States listed: p < 0.05 under either "
+              "inflation, or a changed verdict.", "",
+              "| state | p (fixed) | p (recomputed) | passes (fixed) | passes (recomputed) |", "|---|---|---|---|---|"]
+        yn2 = {True: "yes", False: "**no**"}
+        for x in sens["replica_tests"]:
+            if min(x["p_fixed"], x["p_recomputed"]) < 0.05 or x["passes_fixed"] != x["passes_recomputed"]:
+                L.append(f"| {x['state']} | {x['p_fixed']:.4f} | {x['p_recomputed']:.4f} | "
+                         f"{yn2[x['passes_fixed']]} | {yn2[x['passes_recomputed']]} |")
+        ch = sens["statepoints_changed"]
+        L += ["", "* Replica-consistency verdicts that depend on the inflation: "
+              + (", ".join(sens["replica_verdicts_changed"]) or "none") + ".",
+              "* State points whose verdict depends on it: "
+              + ("; ".join(f"D{x['D']} rho* {x['rho']:g}: {x['fixed']} (fixed) / {x['recomputed']} (recomputed)"
+                           for x in ch) or "none") + ".",
+              f"* Ready for Stage 2: {sens['ready_fixed']} with the fixed inflation, {sens['ready_recomputed']} "
+              "with the recomputed one.",
+              "* The decision to fix the inflation at 1.09 was taken before rounds 5-7; that it is the fixed "
+              "inflation which lets D3_dW6.5 at rho* = 0.005 pass the replica test was seen after those rounds "
+              "and is disclosed here. With the recomputed inflation that state fails only the replica test; its "
+              "pooled interval already uses the replica scatter (24 replicas), so its design, matching and "
+              "dilute-gas verdicts do not rest on the block errors."]
 
     # ---- state points
     L += ["", "## 4. State-point acceptance (per family and density)", "",

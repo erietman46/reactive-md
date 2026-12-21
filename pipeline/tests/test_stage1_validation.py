@@ -221,3 +221,25 @@ def test_matching_targets_plan_replicas_without_changing_the_margin():
     se = t[("D4_dW7", 0.005)]
     # with that error per state the expected upper bound sits below the unchanged margin with ~80 % power
     assert abs(0.0088 + (gate1.t_quantile(0.95, 15) + 0.84) * se * math.sqrt(2) - gate1.MARGINS["match"]) < 1e-12
+
+
+def test_the_validation_methodology_is_frozen():
+    """Frozen on 2026-12-21 (final Stage-1 gate): any change of a criterion,
+    margin, the block-error inflation or the production density must be a
+    deliberate, documented change that also updates this test."""
+    assert gate1.METHODOLOGY == "2026-12-21 final (frozen)"
+    assert gate1.FIXED_INFLATION == 1.0926
+    assert gate1.MARGINS == {"design": 0.03, "match": 0.03, "dilute": 0.05, "finite_size": 0.03}
+    assert gate1.CONVERGENCE == {"min_neff": 200, "equil_z": 3.0, "replica_p": 0.01, "sem_ratio": 2.0}
+    assert gate1.HOMOGENEITY == {"factor": 2.0, "s_virial_tol": 0.15}
+    assert gate1.PRODUCTION_DENSITY == 0.005
+    assert gate1.FIT_DENSITIES == (0.005, 0.01, 0.02)
+
+
+def test_the_fixed_inflation_is_used_and_the_recomputed_one_reported():
+    rows = _rows("D2_dW7", 2, 7, 1.05, 3.7, 0.004, rhos=(0.005,), reps=6, seed=3)
+    raw = gate1.pool_all(rows)[("D2_dW7", 0.005, 1000)]
+    fixed = gate1.pool_all(rows, gate1.FIXED_INFLATION)[("D2_dW7", 0.005, 1000)]
+    # the larger errors make the replica test more lenient and the pooled interval wider
+    assert fixed["replica_p"] >= raw["replica_p"]
+    assert fixed["y"]["se"] >= raw["y"]["se"]

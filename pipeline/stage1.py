@@ -672,22 +672,29 @@ def cmd_gate(a):
     the superseded criterion; write validation.json, equilibrium_reference.json
     and validation_report.md under the runs; --write: the gate file."""
     db = io.load_db()
-    summary = io.read_json(sdir("summary.json"))
+    # --from-results: the committed copy (pipeline/results/stage1) instead of the runs
+    base = (lambda *p: os.path.join(io.PIPELINE, "results", STAGE, *p)) if a.from_results else sdir
+    summary = io.read_json(base("summary.json"))
     coeffs = io.read_json(VIRIAL_PATH)["models"]
     ver_ok = bool(summary.get("verification") and all(
         s["returncode"] == 0 for s in summary["verification"]["suites"].values()))
-    v = gate1.evaluate(summary["equilibrium"], {m["id"]: m for m in db["models"]}, coeffs,
-                       summary.get("common_dt"), ver_ok, policy=a.density_policy, density=a.production_density)
+    models = {m["id"]: m for m in db["models"]}
+    v = gate1.evaluate(summary["equilibrium"], models, coeffs, summary.get("common_dt"), ver_ok,
+                       policy=a.density_policy, density=a.production_density, inflation=gate1.FIXED_INFLATION)
+    # the same data with the inflation recomputed (the procedure before the freeze): sensitivity only
+    vr = gate1.evaluate(summary["equilibrium"], models, coeffs, summary.get("common_dt"), ver_ok,
+                        policy=a.density_policy, density=a.production_density, inflation=None)
+    v["inflation_sensitivity"] = gate1.inflation_sensitivity(v, vr)
     legacy = legacy_gate(summary, db)
     stamp = {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "git_commit": wf.git_commit(),
-             "summary": os.path.relpath(sdir("summary.json"), io.REPO), "virial": os.path.relpath(VIRIAL_PATH, io.REPO)}
-    with open(sdir("validation.json"), "w") as f:
+             "summary": os.path.relpath(base("summary.json"), io.REPO), "virial": os.path.relpath(VIRIAL_PATH, io.REPO)}
+    with open(base("validation.json"), "w") as f:
         json.dump(dict(v, **stamp), f, indent=1, default=float)
-    with open(sdir("equilibrium_reference.json"), "w") as f:
+    with open(base("equilibrium_reference.json"), "w") as f:
         json.dump(dict(stamp, note="measured K_app(rho) = rho_D/rho_M^2 (N = 1000, pooled replicas): the "
                        "equilibrium reference of the Stage-2 MD validation", models=v["equilibrium_reference"]),
                   f, indent=1, default=float)
-    with open(sdir("validation_report.md"), "w") as f:
+    with open(base("validation_report.md"), "w") as f:
         f.write(report1.markdown(v, legacy, summary))
     # the console summary (stage1_next.sh keeps it as gate_evaluation.txt)
     print("Stage 1 validation (revised criteria, patchy/gate1.py)")
@@ -709,12 +716,22 @@ def cmd_gate(a):
         print(f"   {fam}: rho* {r['density']}, N {r['N']} ({r['note']}); sensitivity: "
               f"{', '.join(map(str, r['sensitivity_densities'])) or '-'}")
     print(f"   (density policy: {a.density_policy}" + (f", rho* = {a.production_density}" if a.density_policy == "common" else "") + ")")
+    cal, sens = v["replica_calibration"], v["inflation_sensitivity"]
+    print(f"block-error inflation: fixed {cal['block_error_inflation']:.4f} (frozen 2026-12-21); recomputed from "
+          f"these data {cal['recomputed_inflation']:.4f} (variance ratio {cal.get('variance_ratio', float('nan')):.3f})")
+    print("   sensitivity (recomputed instead of fixed): replica tests changed: "
+          + (", ".join(sens["replica_verdicts_changed"]) or "none") + "; state points changed: "
+          + (", ".join(f"D{x['D']} rho {x['rho']:g} ({x['fixed']} -> {x['recomputed']})"
+                       for x in sens["statepoints_changed"]) or "none")
+          + f"; ready: {sens['ready_fixed']} -> {sens['ready_recomputed']}")
     print(f"time step: {v['dt']}; verification passed: {ver_ok}")
     print(f"superseded single criterion: approved {len(legacy['approved'])}, rejected {len(legacy['rejected'])}")
     print(f"ready for Stage 2: {v['ready_for_stage2']}")
-    print(f"report -> {sdir('validation_report.md')}")
+    print(f"report -> {base('validation_report.md')}")
     if a.write:
-        g = {"criteria_version": "2026-12-21 (two-part validation)", "density_policy": a.density_policy,
+        g = {"criteria_version": gate1.METHODOLOGY, "density_policy": a.density_policy,
+             "block_error_inflation": v["replica_calibration"]["block_error_inflation"],
+             "inflation_sensitivity": {k: x for k, x in v["inflation_sensitivity"].items() if k != "replica_tests"},
              "production_density": a.production_density if a.density_policy == "common" else None,
              "margins": v["margins"],
              "convergence_criteria": v["convergence_criteria"], "homogeneity_criteria": v["homogeneity_criteria"],
@@ -723,7 +740,7 @@ def cmd_gate(a):
              "approved": stage2_states(v) if v["ready_for_stage2"] else [],
              "recommendation": v["recommendation"], "statepoints": v["statepoints"],
              "design": {m: {"verdict": d.get("verdict"), "intercept": d.get("intercept")} for m, d in v["design"].items()},
-             "equilibrium_reference": os.path.relpath(sdir("equilibrium_reference.json"), io.REPO),
+             "equilibrium_reference": os.path.relpath(base("equilibrium_reference.json"), io.REPO),
              "superseded": {"criteria": CRITERIA, "approved": len(legacy["approved"]), "rejected": len(legacy["rejected"])}}
         g.update(stamp)
         os.makedirs(os.path.dirname(GATE_PATH), exist_ok=True)
@@ -826,6 +843,8 @@ def main(argv=None):
     p.add_argument("--density-policy", choices=gate1.DENSITY_POLICIES, default="common",
                    help="common (default): the production density --production-density for every family; "
                         "per-family: the densest accepted dilute state per family (0.01, else 0.005)")
+    p.add_argument("--from-results", action="store_true",
+                   help="evaluate the committed pipeline/results/stage1 (summary.json) and write the outputs there")
     p.add_argument("--production-density", type=float, default=gate1.PRODUCTION_DENSITY,
                    help=f"the common production density ({gate1.PRODUCTION_DENSITY})")
     a = ap.parse_args(argv)

@@ -1,45 +1,46 @@
 Stage 1 validation (revised criteria, patchy/gate1.py)
 1. potential design: zero-density K/K_design - 1 (90 % CI, margin +-3 %)
-   D2_dW6.5   +0.0003 [-0.0127, +0.0133]  equivalent
-   D2_dW7     +0.0093 [-0.0038, +0.0224]  equivalent
-   D2_dW8     -0.0010 [-0.0122, +0.0103]  equivalent
-   D2_dW9     +0.0010 [-0.0094, +0.0113]  equivalent
-   D3_dW6.5   -0.0044 [-0.0189, +0.0100]  equivalent
-   D3_dW7     +0.0060 [-0.0072, +0.0193]  equivalent
-   D3_dW8     +0.0075 [-0.0026, +0.0175]  equivalent
-   D3_dW9     +0.0020 [-0.0123, +0.0163]  equivalent
-   D4_dW6.5   -0.0129 [-0.0254, -0.0004]  equivalent
-   D4_dW7     -0.0086 [-0.0182, +0.0010]  equivalent
-   D4_dW8     -0.0064 [-0.0213, +0.0086]  equivalent
-   D4_dW9     -0.0047 [-0.0187, +0.0093]  equivalent
+   D2_dW6.5   +0.0007 [-0.0086, +0.0100]  equivalent
+   D2_dW7     +0.0025 [-0.0073, +0.0122]  equivalent
+   D2_dW8     -0.0005 [-0.0102, +0.0091]  equivalent
+   D2_dW9     +0.0014 [-0.0093, +0.0122]  equivalent
+   D3_dW6.5   -0.0087 [-0.0175, +0.0001]  equivalent
+   D3_dW7     +0.0014 [-0.0085, +0.0113]  equivalent
+   D3_dW8     +0.0074 [-0.0031, +0.0179]  equivalent
+   D3_dW9     +0.0033 [-0.0050, +0.0116]  equivalent
+   D4_dW6.5   -0.0130 [-0.0207, -0.0054]  equivalent
+   D4_dW7     -0.0086 [-0.0188, +0.0015]  equivalent
+   D4_dW8     -0.0059 [-0.0125, +0.0006]  equivalent
+   D4_dW9     -0.0095 [-0.0190, -0.0001]  equivalent
    barrier matching (all six pairs equivalent within +-3 %):
-   D2_rho0.005    pairs equivalent 6/6, chi2 p 0.47  passed
+   D2_rho0.005    pairs equivalent 6/6, chi2 p 0.91  passed
    D2_rho0.01     pairs equivalent 6/6, chi2 p 0.98  passed
-   D2_rho0.02     pairs equivalent 5/6, chi2 p 0.33  not shown
-   D3_rho0.005    pairs equivalent 6/6, chi2 p 0.76  passed
-   D3_rho0.01     pairs equivalent 6/6, chi2 p 0.97  passed
-   D3_rho0.02     pairs equivalent 6/6, chi2 p 0.50  passed
-   D4_rho0.005    pairs equivalent 5/6, chi2 p 0.53  not shown
-   D4_rho0.01     pairs equivalent 6/6, chi2 p 0.56  passed
-   D4_rho0.02     pairs equivalent 6/6, chi2 p 0.46  passed
+   D2_rho0.02     pairs equivalent 6/6, chi2 p 0.29  passed
+   D3_rho0.005    pairs equivalent 6/6, chi2 p 0.53  passed
+   D3_rho0.01     pairs equivalent 6/6, chi2 p 0.77  passed
+   D3_rho0.02     pairs equivalent 6/6, chi2 p 0.47  passed
+   D4_rho0.005    pairs equivalent 6/6, chi2 p 0.73  passed
+   D4_rho0.01     pairs equivalent 6/6, chi2 p 0.30  passed
+   D4_rho0.02     pairs equivalent 6/6, chi2 p 0.50  passed
 2. state points (design, matching, convergence, homogeneity, dilute gas +-5 %):
-   D2 rho 0.005  dilute reference            accepted (dilute)
-   D2 rho 0.01   primary candidate           rejected  (not shown: converged, dilute)
-   D2 rho 0.02   finite-density sensitivity  rejected  (not shown: matching, converged, dilute)
+   D2 rho 0.005  common production density   accepted (dilute)
+   D2 rho 0.01   finite-density sensitivity  accepted (finite-density sensitivity)  (not shown: dilute)
+   D2 rho 0.02   finite-density sensitivity  accepted (finite-density sensitivity)  (not shown: dilute)
    D2 rho 0.05   excluded                    excluded
-   D3 rho 0.005  dilute reference            rejected  (not shown: converged)
-   D3 rho 0.01   primary candidate           dilute-gas test inconclusive  (not shown: dilute)
+   D3 rho 0.005  common production density   rejected  (not shown: converged)
+   D3 rho 0.01   finite-density sensitivity  accepted (finite-density sensitivity)  (not shown: dilute)
    D3 rho 0.02   finite-density sensitivity  accepted (finite-density sensitivity)  (not shown: dilute)
    D3 rho 0.05   excluded                    excluded
-   D4 rho 0.005  dilute reference            rejected  (not shown: matching, converged)
-   D4 rho 0.01   primary candidate           rejected  (not shown: converged, dilute)
+   D4 rho 0.005  common production density   accepted (dilute)
+   D4 rho 0.01   finite-density sensitivity  accepted (finite-density sensitivity)  (not shown: dilute)
    D4 rho 0.02   finite-density sensitivity  accepted (finite-density sensitivity)  (not shown: dilute)
    D4 rho 0.05   excluded                    excluded
 3. recommendation:
-   D2: rho* 0.005, N 1000 (N > 1000 equivalent within 3%)
-   D3: rho* None, N None (no accepted dilute state point)
-   D4: rho* None, N None (no accepted dilute state point)
+   D2: rho* 0.005, N 1000 (N > 1000 equivalent within 3%); sensitivity: 0.01, 0.02
+   D3: rho* None, N None (rho* = 0.005 not accepted as dilute for this family); sensitivity: -
+   D4: rho* 0.005, N 1000 (N > 1000 equivalent within 3%); sensitivity: 0.01, 0.02
+   (density policy: common, rho* = 0.005)
 time step: 5e-05; verification passed: True
-superseded single criterion: approved 6, rejected 42
+superseded single criterion: approved 7, rejected 41
 ready for Stage 2: False
 report -> /scratch/erietman/reactive-md-runs/patchy-pipeline/stage1/validation_report.md

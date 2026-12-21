@@ -167,6 +167,15 @@ extend_s1() {
     [ $? -eq 10 ] && { echo "full.sh: MC runs of the first campaign are unfinished: ./full.sh submit-s1 continues them" >&2; exit 1; }
     CARGO_NET_OFFLINE=false cargo fetch || { echo "full.sh: cargo fetch failed" >&2; exit 1; }
     export EXTEND_ARGS="${S1_EXTEND_ARGS:-}"  # the jobs inherit the environment
+    # a new launch continues the round numbering of the earlier ones (their
+    # task lists mc2rN.tsv are kept) and runs at most MAX_ROUNDS (4) rounds
+    local first=1 f n
+    for f in "$S1"/tasks/mc2r*.tsv; do
+        n=${f##*/mc2r}
+        n=${n%.tsv}
+        [[ $n =~ ^[0-9]+$ ]] && [ "$n" -ge "$first" ] && first=$((n + 1))
+    done
+    export EXTEND_LAST_ROUND=$((first + ${MAX_ROUNDS:-4} - 1))
     local opts jb jv jx
     mapfile -t opts < <(common_opts)
     jb=$(build_job) || exit 1
@@ -176,9 +185,9 @@ extend_s1() {
         { scancel "$jb"; echo "full.sh: the verification job was not accepted; build $jb cancelled" >&2; exit 1; }
     jx=$(sbatch --parsable ${opts[@]+"${opts[@]}"} --partition="$PARTITION" --kill-on-invalid-dep=yes \
         --dependency=afterok:"$jv" --job-name=patchy_s1_next --time=04:00:00 --ntasks=1 --cpus-per-task=1 \
-        --mem-per-cpu=3900M --output="$S1/tasks/logs/next_%j.out" pipeline/slurm/stage1_next.sh extend 1) ||
+        --mem-per-cpu=3900M --output="$S1/tasks/logs/next_%j.out" pipeline/slurm/stage1_next.sh extend "$first") ||
         { scancel "$jb" "$jv"; echo "full.sh: the extension job was not accepted; build and verification cancelled" >&2; exit 1; }
-    echo "$(date +%FT%T) extend: build $jb, verify $jv, extension round 1 $jx (commit $(git rev-parse --short HEAD))" |
+    echo "$(date +%FT%T) extend: build $jb, verify $jv, extension rounds $first-$EXTEND_LAST_ROUND from job $jx (commit $(git rev-parse --short HEAD))" |
         tee -a "$S1/tasks/launch.log"
     echo "follow: ./full.sh status-s1; the plan of each round is in $S1/tasks/logs/next_*.out"
 }

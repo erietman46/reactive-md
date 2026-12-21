@@ -327,7 +327,11 @@ of the chain already queued;
 verify, then up to four rounds of `stage1.py extend-mc` (each an array of
 the runs to extend or add and a check job), then collect, the two-part
 evaluation and the copy of the results (`S1_EXTEND_ARGS` adds arguments to
-`extend-mc`, e.g. `--max-replicas 8`);
+`extend-mc`, e.g. `--max-replicas 8`; running it again continues the
+round numbering, up to four more rounds);
+`gate-s1 --density-policy common` recommends one production density for
+all families (the largest accepted as dilute in every family) instead of
+the densest per family;
 `collect-s1` collects again and copies the results; `gate-s1` evaluates the
 gate (with `--write`, after reviewing the report, it records the approval
 that Stage 2 requires). `./full.sh dry-s1` prepares the inputs and job

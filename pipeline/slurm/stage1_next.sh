@@ -15,7 +15,8 @@
 #                   the finite-size series): submits the array mc2rR and the
 #                   check job `mc2 1 R`; nothing to run: finish
 #   mc2 N R         after the array of round R: resubmit unfinished runs,
-#                   then the next round (up to MAX_ROUNDS), then finish:
+#                   then the next round (up to EXTEND_LAST_ROUND, default
+#                   MAX_ROUNDS; ./full.sh extend-s1 sets it), then finish:
 #                   collect, evaluate the gate, copy the results
 # Failed runs (exit 3: a blown-up step) are never rerun automatically; they
 # are listed in the task directory's *_failed.tsv by `stage1.py status --resubmit`.
@@ -124,8 +125,8 @@ case $phase in
         fi
         [ $state -eq 11 ] && log "some $campaign runs FAILED (see stage1.py status --resubmit); continuing with the rest"
         if [ "$phase" = mc2 ]; then
-            if [ "$round" -ge "$MAX_ROUNDS" ]; then
-                finish "MC extension stopped after $round rounds (MAX_ROUNDS): runs may still be below target"
+            if [ "$round" -ge "${EXTEND_LAST_ROUND:-$MAX_ROUNDS}" ]; then
+                finish "MC extension stopped after round $round (the last of this launch): runs may still be below target"
             else
                 extend_round $((round + 1))
             fi

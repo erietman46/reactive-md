@@ -123,17 +123,19 @@ def _fin(x):
 
 # ------------------------------------------------------------------ per state point
 
-def pool(rows):
+def pool(rows, inflate=1.0):
     """Pool the replicas of one (model, rho, N): K_app/K_design - 1 with an
     uncertainty that is the larger of the replica scatter and the combined
-    within-run (block) errors, t with n - 1 degrees of freedom; the replica
-    consistency chi-squared; Z and S(k_min) with their replica errors."""
+    within-run (block) errors (times `inflate`, the global calibration of the
+    block errors against the replica scatter, when it exceeds 1); t with the
+    degrees of freedom of the error used; the replica consistency test; Z and
+    S(k_min) with their replica errors."""
     n = len(rows)
     y = np.array([r["K_rel_dev"] for r in rows])
     s = np.array([r["K_comb_sem"] / r["K_db"] if _fin(r.get("K_comb_sem")) else np.nan for r in rows])
     mean = float(y.mean())
     se_rep = float(y.std(ddof=1) / math.sqrt(n)) if n > 1 else float("nan")
-    se_sem = float(math.sqrt(np.nansum(s * s)) / n) if np.isfinite(s).any() else float("nan")
+    se_sem = inflate * float(math.sqrt(np.nansum(s * s)) / n) if np.isfinite(s).any() else float("nan")
     cands = [v for v in (se_rep, se_sem) if math.isfinite(v)]
     se = max(cands) if cands else float("nan")
     # degrees of freedom of the error estimate that is used: n - 1 for the
@@ -144,11 +146,12 @@ def pool(rows):
            "N": rows[0]["N"], "replicas": n, "runs": [r["run"] for r in rows], "y": interval(mean, se, dof),
            "y_replicas": y.tolist(), "se_replica": se_rep, "se_blocks": se_sem, "K_db": rows[0]["K_db"]}
     if n > 1 and np.isfinite(s).all() and (s > 0).all():
-        chi2 = float(np.sum((y - mean) ** 2 / (s * s)))
-        out["replica_chi2"] = chi2
-        out["replica_p"] = chi2_sf(chi2, n - 1)
+        q, p_sim = replica_consistency(y, s * inflate)
+        out["replica_chi2"] = q
+        out["replica_p"] = p_sim
+        out["replica_p_chi2"] = chi2_sf(q, n - 1)  # the naive reference (too small: see replica_consistency)
     else:
-        out["replica_chi2"], out["replica_p"] = float("nan"), float("nan")
+        out["replica_chi2"], out["replica_p"], out["replica_p_chi2"] = float("nan"), float("nan"), float("nan")
     rho = rows[0]["rho"]
     if all(_fin(r.get("P")) for r in rows):
         z = np.array([r["P"] / rho for r in rows])
@@ -169,6 +172,52 @@ def pool(rows):
     return out
 
 
+def replica_consistency(y, s, samples=20000, seed=20261221):
+    """Cochran's Q = sum (y_i - y_w)^2 / s_i^2 (y_w the inverse-variance mean)
+    of the replicas of one state and its p-value.
+
+    The s_i are themselves estimates (BLOCKS - 1 = 15 degrees of freedom each),
+    so Q is NOT chi-squared with n - 1 degrees of freedom: its null mean is
+    ~15/13 times larger and its tail heavier, and the chi-squared p-value
+    rejects consistent replicas far too often (corrected 2026-12-21, see the
+    report). The null distribution is simulated with true errors s_i and
+    error estimates s_i^2 chi2_15 / 15 (fixed seed: reproducible)."""
+    y = np.asarray(y, float)
+    s = np.asarray(s, float)
+    w = 1 / s ** 2
+    q = float(np.sum(w * (y - np.sum(w * y) / w.sum()) ** 2))
+    rng = np.random.default_rng(seed)
+    nu = BLOCKS - 1
+    ys = rng.normal(0.0, 1.0, (samples, len(y))) * s
+    ws = 1 / (s ** 2 * rng.chisquare(nu, (samples, len(y))) / nu)
+    mu = np.sum(ws * ys, axis=1) / ws.sum(axis=1)
+    qs = np.sum(ws * (ys - mu[:, None]) ** 2, axis=1)
+    return q, float((np.sum(qs >= q) + 1) / (samples + 1))
+
+
+def global_replica_calibration(pooled, samples=4000, seed=20261221):
+    """All states together: the summed Q over its simulated null (does the
+    replica scatter exceed the per-run block errors overall?). Returns the
+    ratio of the observed to the null mean and the global p-value."""
+    rng = np.random.default_rng(seed)
+    nu = BLOCKS - 1
+    q_obs, q_null, dof = 0.0, np.zeros(samples), 0
+    for p in pooled.values():
+        if p["rho"] > max(FIT_DENSITIES) or not _fin(p.get("replica_chi2")):
+            continue
+        s = np.array([c["sem_rel"] for c in p["convergence"]])
+        q_obs += p["replica_chi2"]
+        dof += p["replicas"] - 1
+        ys = rng.normal(0.0, 1.0, (samples, len(s))) * s
+        ws = 1 / (s ** 2 * rng.chisquare(nu, (samples, len(s))) / nu)
+        mu = np.sum(ws * ys, axis=1) / ws.sum(axis=1)
+        q_null += np.sum(ws * (ys - mu[:, None]) ** 2, axis=1)
+    if dof == 0:
+        return {}
+    return {"dof": dof, "q_over_dof": q_obs / dof, "null_q_over_dof": float(q_null.mean() / dof),
+            "variance_ratio": q_obs / float(q_null.mean()), "p": float((np.sum(q_null >= q_obs) + 1) / (samples + 1))}
+
+
 def convergence_of(r):
     """Per replica: effective samples (the smaller of the autocorrelation and
     the blocking estimates where both exist), blocking plateau, equilibration
@@ -178,7 +227,8 @@ def convergence_of(r):
     neff = r["n_eff"]
     if _fin(r.get("n_eff_block")):
         neff = min(neff, r["n_eff_block"])
-    c = {"run": r["run"], "n_eff": neff, "plateau": bool(r["plateau"]), "reasons": []}
+    c = {"run": r["run"], "n_eff": neff, "plateau": bool(r["plateau"]), "reasons": [],
+         "sem_rel": r["K_comb_sem"] / r["K_db"] if _fin(r.get("K_comb_sem")) else float("nan")}
     if neff < CONVERGENCE["min_neff"]:
         c["reasons"].append(f"n_eff {neff:.0f} < {CONVERGENCE['min_neff']}")
     if not r["plateau"]:
@@ -199,11 +249,11 @@ def convergence_of(r):
     return c
 
 
-def pool_all(rows):
+def pool_all(rows, inflate=1.0):
     keyed = {}
     for r in rows:
         keyed.setdefault((r["model"], r["rho"], r["N"]), []).append(r)
-    return {k: pool(v) for k, v in sorted(keyed.items())}
+    return {k: pool(v, inflate) for k, v in sorted(keyed.items())}
 
 
 # ------------------------------------------------------------------ 1. design
@@ -399,12 +449,19 @@ def finite_size(pooled, model_id, rho):
 
 # ------------------------------------------------------------------ the whole evaluation
 
-def evaluate(rows, db_models, coeffs, timestep_summary=None, verification_passed=False):
+def evaluate(rows, db_models, coeffs, timestep_summary=None, verification_passed=False, policy="per-family"):
     """rows: summary['equilibrium']; db_models: {id: model}; coeffs: {id: virial
     coefficients}. Returns the design and state-point tables, the equilibrium
     reference, the finite-size checks, the production recommendation and the
     readiness for Stage 2."""
     pooled = pool_all(rows)
+    # the block errors of single runs against the scatter of the replicas,
+    # over all states: if the scatter is larger, every block error is scaled
+    # up by the square root of the ratio (never down)
+    calib = global_replica_calibration(pooled)
+    inflate = math.sqrt(max(1.0, calib.get("variance_ratio", 1.0)))
+    if inflate > 1.0:
+        pooled = pool_all(rows, inflate)
     models_in = sorted({m for (m, _, _) in pooled}, key=lambda s: (int(s[1:s.index('_')]), float(s.split('dW')[1])))
     design = {m: extrapolate(m, pooled, coeffs) for m in models_in}
     densities = sorted({rho for (_, rho, n) in pooled if n == N_REF})
@@ -417,7 +474,7 @@ def evaluate(rows, db_models, coeffs, timestep_summary=None, verification_passed
             d["homogeneity"] = homogeneity(p, d)
             conv_reasons = [f"{c['run']}: {', '.join(c['reasons'])}" for c in p["convergence"] if not c["passed"]]
             if _fin(p["replica_p"]) and p["replica_p"] < CONVERGENCE["replica_p"]:
-                conv_reasons.append(f"replicas inconsistent (chi2 p = {p['replica_p']:.3g})")
+                conv_reasons.append(f"replicas inconsistent (p = {p['replica_p']:.3g})")
             d["convergence"] = {"passed": not conv_reasons, "reasons": conv_reasons}
             dil[f"{m}_rho{rho:g}"] = d
             cs = p["convergence"]
@@ -466,14 +523,14 @@ def evaluate(rows, db_models, coeffs, timestep_summary=None, verification_passed
                 if sp["verdict"] != "excluded" else []
             statepoints.append(sp)
     reference = equilibrium_reference(pooled, coeffs)
-    rec = recommend(statepoints, fs)
+    rec = recommend(statepoints, fs, policy)
     ts_ok = bool(timestep_summary and timestep_summary.get("dt"))
     ready = bool(verification_passed and ts_ok and all(d.get("passed") for d in design.values())
                  and len(design) == len(FAMILIES) * len(BARRIERS)
                  and all(r["density"] is not None and r["size_validated"] for r in rec.values()))
     return {"margins": MARGINS, "convergence_criteria": CONVERGENCE, "homogeneity_criteria": HOMOGENEITY,
             "roles": {str(k): v for k, v in ROLES.items()}, "design": design, "matching": matching, "dilute": dil,
-            "pooled_convergence": pconv, "finite_size": fs, "statepoints": statepoints, "equilibrium_reference": reference,
+            "pooled_convergence": pconv, "replica_calibration": dict(calib, block_error_inflation=inflate), "finite_size": fs, "statepoints": statepoints, "equilibrium_reference": reference,
             "recommendation": rec, "dt": timestep_summary.get("dt") if timestep_summary else None,
             "verification_passed": verification_passed, "ready_for_stage2": ready}
 
@@ -499,32 +556,51 @@ def equilibrium_reference(pooled, coeffs):
     return ref
 
 
-def recommend(statepoints, fs):
-    """Per family: the primary candidate rho* = 0.01 if accepted as dilute,
-    else the dilute reference 0.005 if accepted, else none; the system size
-    N_REF if the finite-size series of that family at that density shows no
-    difference and N > N_REF is equivalent, else larger (or not yet validated)."""
+DENSITY_POLICIES = ("per-family", "common")
+
+
+def recommend(statepoints, fs, policy="per-family"):
+    """The production density and size of each family.
+
+    per-family: the primary candidate rho* = 0.01 if that family's state
+    point is accepted as dilute, else the dilute reference 0.005, else none.
+    common: the same density for every family, the largest of 0.01, 0.005
+    accepted as dilute in all of them (the families are then compared at one
+    density). The size is N_REF when no finite-size series of the family at
+    that density differs and N > N_REF is equivalent. Sensitivity densities:
+    the larger densities whose state points pass every check but the dilute
+    gas (design, matching, convergence, homogeneity), i.e. accepted for the
+    finite-density sensitivity study."""
+    if policy not in DENSITY_POLICIES:
+        raise ValueError(f"density policy {policy!r}: one of {DENSITY_POLICIES}")
+    by = {D: {sp["rho"]: sp for sp in statepoints if sp["D"] == D} for D in FAMILIES}
+    by = {D: v for D, v in by.items() if v}
+
+    def dilute_ok(D, rho):
+        return by[D].get(rho, {}).get("verdict") == "accepted (dilute)"
+
+    common = next((rho for rho in (0.01, 0.005) if by and all(dilute_ok(D, rho) for D in by)), None)
     out = {}
-    for D in FAMILIES:
-        sps = {sp["rho"]: sp for sp in statepoints if sp["D"] == D}
-        if not sps:
-            continue
-        dens = None
-        for rho in (0.01, 0.005):
-            if sps.get(rho, {}).get("verdict") == "accepted (dilute)":
-                dens = rho
-                break
-        series = [v for k, v in fs.items() if k.startswith(f"D{D}_") and dens is not None and v["rho"] == dens]
+    for D, sps in by.items():
+        if policy == "common":
+            dens = common
+        else:
+            dens = next((rho for rho in (0.01, 0.005) if dilute_ok(D, rho)), None)
+        series = [v for v in fs.values() if v["model"].startswith(f"D{D}_") and dens is not None and v["rho"] == dens]
         if dens is None:
-            size, ok, why = None, False, "no accepted dilute state point"
+            size, ok, why = None, False, ("no density accepted as dilute in every family" if policy == "common"
+                                          else "no accepted dilute state point")
         elif not series:
             size, ok, why = N_REF, False, f"no finite-size series for D{D} at rho* = {dens}"
-        elif any(s["any_different"] for s in series):
+        elif any(x["any_different"] for x in series):
             size, ok, why = 2000, False, "N dependence detected: rerun the comparison at N = 2000 and beyond"
-        elif all(s["larger_equivalent"] for s in series):
+        elif all(x["larger_equivalent"] for x in series):
             size, ok, why = N_REF, True, f"N > {N_REF} equivalent within {MARGINS['finite_size']:.0%}"
         else:
             size, ok, why = N_REF, False, "finite-size comparison inconclusive: more sampling needed"
-        out[f"D{D}"] = {"density": dens, "N": size, "size_validated": ok, "note": why,
-                        "sensitivity_density": 0.02 if sps.get(0.02, {}).get("verdict", "").startswith("accepted") else None}
+        sens = [rho for rho, sp in sorted(sps.items()) if dens is not None and rho > dens
+                and sp["verdict"] != "excluded" and sp["design"] and sp["matching"] and sp["converged"]
+                and sp["homogeneous"]]
+        out[f"D{D}"] = {"density": dens, "N": size, "size_validated": ok, "note": why, "policy": policy,
+                        "sensitivity_densities": sens}
     return out

@@ -32,6 +32,22 @@ CHANGES = [
      "condenses (S(k_min) grows with N); 0.02 deviates ~9 % from ideal."),
     ("2026-12-20", "Finite size on D3_dW7 only", "D2_dW7, D3_dW7 and D4_dW7 at N = 512, 2000 against N = 1000 "
      "(D3_dW7 also N = 256); difference within +-{finite_size:.0%} (90 % CI)", "Requested."),
+    ("2026-12-21", "Replica consistency: chi-squared test of the replicas against their block errors (p >= "
+     "{replica_p})", "Cochran's Q with its null distribution simulated for block errors that are themselves "
+     "15-dof estimates (same threshold p >= {replica_p})", "Correction of a statistical error found in the first "
+     "evaluation of the extended campaign (so decided after seeing the data): with estimated errors Q is not "
+     "chi-squared (null mean ~15/13 per dof, heavier tail); the chi-squared p-values rejected 4 of 57 consistent-"
+     "looking states at 1 %."),
+    ("2026-12-21", "Block errors used as estimated", "Block errors scaled by the global calibration against the "
+     "replica scatter (variance ratio, if above 1)", "Stricter: over all states the replicas scatter ~19 % more "
+     "(in variance) than the block errors predict."),
+    ("2026-12-21", "Runs with n_eff >= 200 but no blocking plateau, halves differing or error estimates "
+     "disagreeing: rejected", "Unchanged criteria; such runs are extended (production doubled) by extend-mc",
+     "More sampling, not a relaxed test."),
+    ("2026-12-21", "Production density: the densest accepted dilute state per family",
+     "Option --density-policy common: one density accepted as dilute in every family; per-family stays the default",
+     "D4 cannot be dilute within 5 % at rho* = 0.01 (second virial: Z/Z_ideal - 1 = -4.9 %); the choice of one "
+     "density for all families is the user's."),
     ("2026-12-20", "Time step: largest common dt passing numerics.CRITERIA", "Unchanged criteria; dt* = 5e-5 kept",
      "dt* = 1e-4 fails deterministic few-body energy criteria in every family (see below)."),
 ]
@@ -124,7 +140,16 @@ def markdown(g, legacy=None, summary=None):
           f"Per replica: n_eff >= {gate1.CONVERGENCE['min_neff']} (smaller of the autocorrelation and blocking "
           f"estimates), a blocking plateau, |z| <= {gate1.CONVERGENCE['equil_z']} between the halves of the "
           f"production, block-ratio and blocking-plateau errors within a factor {gate1.CONVERGENCE['sem_ratio']}; "
-          f"across replicas: chi-squared consistency p >= {gate1.CONVERGENCE['replica_p']}.", "",
+          f"across replicas: Cochran's Q consistency p >= {gate1.CONVERGENCE['replica_p']}, its null distribution "
+          "simulated with the per-run block errors treated as the 15-degree-of-freedom estimates they are.", ""]
+    rc = g.get("replica_calibration") or {}
+    if rc:
+        L += [f"Global calibration over all states (rho* <= 0.02): Q/dof = {rc['q_over_dof']:.3f} against "
+              f"{rc['null_q_over_dof']:.3f} expected for consistent replicas ({rc['dof']} dof, p = {rc['p']:.3g}): "
+              f"the replica scatter exceeds the per-run block errors by a variance factor "
+              f"{rc['variance_ratio']:.3f}; every block error is therefore scaled by "
+              f"{rc['block_error_inflation']:.3f} (never below 1) before pooling and testing.", ""]
+    L += [
           "| model | rho* | min n_eff | max abs(halves z) | error ratio range | replica p | passed |",
           "|---|---|---|---|---|---|---|"]
     for k, d in sorted(g["dilute"].items(), key=lambda kv: (kv[1]["model"], kv[1]["rho"])):
@@ -183,10 +208,10 @@ def markdown(g, legacy=None, summary=None):
 
     # ---- recommendation
     L += ["", "## 8. Production density and system size", "", "| family | density | N | size validated | note | "
-          "sensitivity density |", "|---|---|---|---|---|---|"]
+          "sensitivity densities |", "|---|---|---|---|---|---|"]
     for fam, r in g["recommendation"].items():
         L.append(f"| {fam} | {r['density'] if r['density'] is not None else '-'} | {r['N'] or '-'} | "
-                 f"{yn[r['size_validated']]} | {r['note']} | {r['sensitivity_density'] or '-'} |")
+                 f"{yn[r['size_validated']]} | {r['note']} | {', '.join(map(str, r['sensitivity_densities'])) or '-'} |")
 
     # ---- time step
     L += ["", "## 9. Time step", ""] + timestep_section(summary)

@@ -142,13 +142,30 @@ EXTEND = {"target_neff": 200, "safety": 1.3, "min_factor": 1.25, "max_factor": 3
 
 
 def run_convergence(d):
-    """(n_eff, relative block error of K_comb) of a finished MC run; n_eff is
-    the smaller of the autocorrelation and the blocking estimates."""
+    """Convergence record of a finished MC run: n_eff (the smaller of the
+    autocorrelation and blocking estimates), the relative block error of
+    K_comb, the blocking plateau, the first-vs-second-half z and the
+    error-estimate ratio (patchy/equilibrium.py)."""
     comp = eq.composition(d)
     if "error" in comp:
-        return None, None
+        return None
     p = comp["by_cutoff"][0]
-    return min(p["n_eff"], p["n_eff_block"]), p["K_comb_sem"] / p["K_comb"] if p["K_comb"] > 0 else float("nan")
+    return {"neff": min(p["n_eff"], p["n_eff_block"]),
+            "rel_sem": p["K_comb_sem"] / p["K_comb"] if p["K_comb"] > 0 else float("nan"),
+            "K_rel": p["K_comb"], "plateau": bool(p["plateau"]), "equil_z": p["equil_z"], "sem_ratio": p["sem_ratio"]}
+
+
+def diagnostic_flags(c):
+    """The convergence checks other than n_eff that a run fails (gate1.CONVERGENCE)."""
+    out = []
+    if not c["plateau"]:
+        out.append("no blocking plateau")
+    if c["equil_z"] == c["equil_z"] and abs(c["equil_z"]) > gate1.CONVERGENCE["equil_z"]:
+        out.append(f"halves differ (z = {c['equil_z']:+.1f})")
+    r = c["sem_ratio"]
+    if r == r and not 1 / gate1.CONVERGENCE["sem_ratio"] <= r <= gate1.CONVERGENCE["sem_ratio"]:
+        out.append(f"error estimates disagree ({r:.2f})")
+    return out
 
 
 def seconds_per_cycle(d, cfg):
@@ -163,7 +180,7 @@ def _near(x, xs):
     return any(abs(x - y) < 1e-12 for y in xs)
 
 
-def _extend_run(d, cfg, prod, new, neff, campaign, target):
+def _extend_run(d, cfg, prod, new, neff, campaign, target, reason="effective sample size below target"):
     """Raise the production of a finished run in place (the chain continues
     from its checkpoint); record it in provenance.json, keep the previous
     mc_results.json, mark the run incomplete so that run_task.sh continues it."""
@@ -176,7 +193,7 @@ def _extend_run(d, cfg, prod, new, neff, campaign, target):
     prov.setdefault("extensions", []).append({
         "time": time.strftime("%Y-%m-%dT%H:%M:%S"), "git_commit": wf.git_commit(), "campaign": campaign,
         "from_production_cycles": prod, "to_production_cycles": new, "n_eff": neff, "target_neff": target,
-        "reason": "effective sample size below target"})
+        "reason": reason})
     cfg["mc"]["production_cycles"] = new
     with open(p, "w") as fh:
         json.dump(cfg, fh, indent=1)
@@ -213,6 +230,8 @@ def cmd_extend_mc(a):
                                 ("max_replicas", a.max_replicas), ("densities", a.densities),
                                 ("fs_models", a.fs_models), ("fs_sizes", a.fs_sizes)] if v is not None})
     tasks, plan = [], []
+    vp = sdir("validation.json")
+    inflate = io.read_json(vp).get("replica_calibration", {}).get("block_error_inflation", 1.0) if os.path.exists(vp) else 1.0
     states = {}  # (model, rho, N) -> list of replica records
     planned = {}  # (model, rho, N) -> the longest production after this round
     for d in sorted(glob.glob(sdir("mc", "*"))):
@@ -226,7 +245,9 @@ def cmd_extend_mc(a):
         r = {"dir": d, "cfg": cfg, "prod": cfg["mc"]["production_cycles"], "state": st.get("state", "missing"),
              "spc": seconds_per_cycle(d, cfg)}
         if r["state"] == "completed":
-            r["neff"], r["rel_sem"] = run_convergence(d)
+            c = run_convergence(d)
+            r.update(c or {"neff": None, "rel_sem": None})
+            r["flags"] = diagnostic_flags(c) if c else []
         states.setdefault((cfg["model_id"], cfg["density"], cfg["n"]), []).append(r)
 
     def add_task(d, cycles, spc, what, neff, p0, p1):
@@ -242,11 +263,17 @@ def cmd_extend_mc(a):
                 left = c["mc"]["equilibration_cycles"] + r["prod"] - io.status(r["dir"]).get("cycle", 0)
                 add_task(r["dir"], left, r["spc"], "unfinished: continue", None, r["prod"], r["prod"])
             continue
-        # 1. per-replica convergence
+        # 1. per-replica convergence: n_eff below target -> extend to it; the
+        # other diagnostics failed (plateau, halves, error estimates) -> double
         after = []
+        short = False
         for r in reps:
             neff = r["neff"]
-            if neff is None or neff >= E["target_neff"]:
+            if neff is None:
+                plan.append((os.path.basename(r["dir"]), "no samples", neff, r["prod"], r["prod"]))
+                after.append((r, r["prod"], neff))
+                continue
+            if neff >= E["target_neff"] and not r["flags"]:
                 plan.append((os.path.basename(r["dir"]), "converged", neff, r["prod"], r["prod"]))
                 after.append((r, r["prod"], neff))
                 continue
@@ -254,22 +281,34 @@ def cmd_extend_mc(a):
                 plan.append((os.path.basename(r["dir"]), "NO CHECKPOINT: cannot extend", neff, r["prod"], r["prod"]))
                 after.append((r, r["prod"], neff))
                 continue
-            f = min(E["max_factor"], max(E["min_factor"], E["safety"] * E["target_neff"] / max(neff, 1.0)))
+            if neff < E["target_neff"]:
+                short = True
+                f = min(E["max_factor"], max(E["min_factor"], E["safety"] * E["target_neff"] / max(neff, 1.0)))
+                why, reason = "extend (n_eff)", "effective sample size below target"
+            else:
+                f = 2.0
+                why, reason = "extend (" + "; ".join(r["flags"]) + ")", "; ".join(r["flags"])
             new = int(math.ceil(r["prod"] * f / 1e4) * 1e4)
             if not a.dry_run:
-                _extend_run(r["dir"], r["cfg"], r["prod"], new, neff, a.campaign, E["target_neff"])
-            add_task(r["dir"], new - r["prod"], r["spc"], "extend (n_eff)", neff, r["prod"], new)
+                _extend_run(r["dir"], r["cfg"], r["prod"], new, neff, a.campaign, E["target_neff"], reason)
+            add_task(r["dir"], new - r["prod"], r["spc"], why, neff, r["prod"], new)
             after.append((r, new, neff * new / r["prod"]))
             planned[(mid, rho, n)] = max(planned[(mid, rho, n)], new)
-        # 2. pooled precision, once every replica is converged (the block
-        # error of an undersampled run is itself unreliable)
+        # 2. pooled precision, once every replica has enough effective samples
+        # (the error of an undersampled run is itself unreliable): the larger
+        # of the block-error and the replica-scatter estimates, the block
+        # errors scaled by the calibration of the last evaluation
         R = len(reps)
-        if any(p1 != r["prod"] for r, p1, _ in after):
+        if short:
             continue
         terms = [r["rel_sem"] ** 2 for r in reps if r.get("rel_sem") is not None and math.isfinite(r["rel_sem"])]
         if len(terms) < R:
             continue
-        se_pred = math.sqrt(sum(terms)) / R
+        se_pred = inflate * math.sqrt(sum(terms)) / R
+        ys = [r["K_rel"] for r in reps]
+        if R > 2:
+            mean = sum(ys) / R
+            se_pred = max(se_pred, math.sqrt(sum((x - mean) ** 2 for x in ys) / (R - 1) / R) / mean)
         if se_pred <= E["target_se"] or R >= E["max_replicas"]:
             continue
         R_new = min(E["max_replicas"], int(math.ceil(R * (se_pred / E["target_se"]) ** 2)))
@@ -578,7 +617,7 @@ def stage2_states(v):
     """The (model, rho, N) combinations the revised gate approves for Stage 2:
     every barrier of a family at its recommended production density and
     size, and at rho* = 0.02 as the finite-density sensitivity study when
-    that state point is accepted."""
+    that state point passes every check but the dilute gas."""
     out = []
     for fam, r in v["recommendation"].items():
         if r["density"] is None:
@@ -588,9 +627,9 @@ def stage2_states(v):
             mid = f"D{D}_dW{b:g}"
             out.append({"model": mid, "rho": r["density"], "N": r["N"], "role": "production",
                         "size_validated": r["size_validated"]})
-            if r["sensitivity_density"]:
-                out.append({"model": mid, "rho": r["sensitivity_density"], "N": gate1.N_REF,
-                            "role": "finite-density sensitivity", "size_validated": False})
+            for rho in r["sensitivity_densities"]:
+                out.append({"model": mid, "rho": rho, "N": gate1.N_REF, "role": "finite-density sensitivity",
+                            "size_validated": False})
     return out
 
 
@@ -604,7 +643,7 @@ def cmd_gate(a):
     ver_ok = bool(summary.get("verification") and all(
         s["returncode"] == 0 for s in summary["verification"]["suites"].values()))
     v = gate1.evaluate(summary["equilibrium"], {m["id"]: m for m in db["models"]}, coeffs,
-                       summary.get("common_dt"), ver_ok)
+                       summary.get("common_dt"), ver_ok, policy=a.density_policy)
     legacy = legacy_gate(summary, db)
     stamp = {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "git_commit": wf.git_commit(),
              "summary": os.path.relpath(sdir("summary.json"), io.REPO), "virial": os.path.relpath(VIRIAL_PATH, io.REPO)}
@@ -633,13 +672,16 @@ def cmd_gate(a):
               + (f"  (not shown: {', '.join(sp['blocking'])})" if sp["blocking"] and sp["verdict"] != "excluded" else ""))
     print("3. recommendation:")
     for fam, r in v["recommendation"].items():
-        print(f"   {fam}: rho* {r['density']}, N {r['N']} ({r['note']})")
+        print(f"   {fam}: rho* {r['density']}, N {r['N']} ({r['note']}); sensitivity: "
+              f"{', '.join(map(str, r['sensitivity_densities'])) or '-'}")
+    print(f"   (density policy: {a.density_policy})")
     print(f"time step: {v['dt']}; verification passed: {ver_ok}")
     print(f"superseded single criterion: approved {len(legacy['approved'])}, rejected {len(legacy['rejected'])}")
     print(f"ready for Stage 2: {v['ready_for_stage2']}")
     print(f"report -> {sdir('validation_report.md')}")
     if a.write:
-        g = {"criteria_version": "2026-12-20 (two-part validation)", "margins": v["margins"],
+        g = {"criteria_version": "2026-12-21 (two-part validation)", "density_policy": a.density_policy,
+             "margins": v["margins"],
              "convergence_criteria": v["convergence_criteria"], "homogeneity_criteria": v["homogeneity_criteria"],
              "timestep_criteria": numerics.CRITERIA, "dt": v["dt"], "dt_detail": summary.get("common_dt"),
              "verification_passed": ver_ok, "ready_for_stage2": v["ready_for_stage2"],
@@ -746,6 +788,9 @@ def main(argv=None):
     sub.add_parser("collect")
     p = sub.add_parser("gate")
     p.add_argument("--write", action="store_true")
+    p.add_argument("--density-policy", choices=gate1.DENSITY_POLICIES, default="per-family",
+                   help="per-family: the densest accepted dilute state per family (0.01, else 0.005); "
+                        "common: one density accepted as dilute in every family")
     a = ap.parse_args(argv)
     return {"verify": cmd_verify, "prepare-mc": cmd_prepare_mc, "prepare-timestep": cmd_prepare_timestep,
             "status": cmd_status, "rerun": cmd_rerun, "extend-mc": cmd_extend_mc, "run-local": cmd_run_local, "collect": cmd_collect, "gate": cmd_gate}[a.cmd](a)

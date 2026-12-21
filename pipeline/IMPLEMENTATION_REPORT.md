@@ -210,6 +210,30 @@ the same data (`archive/.../revised_criteria_preliminary.md`):
   lower that maximum, so no extended 1e-4 runs were made and Δt* = 5e-5 is
   kept with unchanged criteria (1e-4 would have halved the MD cost).
 
+**Extended campaign (December 20-21; `results/stage1/`, commit e2a523a).**
+Four extension rounds (735 MC runs). Results:
+
+* Design: all 12 models equivalent to K_design within ±3 % at zero density
+  (intercepts −0.013 … +0.009, 90 % CIs within ±0.026).
+* Barrier matching: shown at 7 of 9 (family, density) combinations; one
+  pair each at D2/ρ* 0.02 and D4/ρ* 0.005 inconclusive (90 % CI reaching
+  −0.032 and +0.032), chi-squared p 0.33–0.98 everywhere.
+* Finite size: N = 256/512/2000 equivalent to N = 1000 within ±3 % for
+  D2_dW7, D3_dW7 and D4_dW7 at ρ* = 0.005, 0.01, 0.02 (one inconclusive).
+* Dilute gas: every model at ρ* = 0.005 within ±5 %; at ρ* = 0.01 D2 3 of
+  4, D3 inconclusive (K_app/K − 1 = +0.042…+0.046, upper limits 0.052–0.060),
+  D4_dW7 not dilute (Z/Z_ideal − 1 = −0.050); ρ* = 0.02 not dilute (8–11 %).
+* Convergence: every replica has ≥ 200 effective samples; 12 replicas of
+  506 lack a blocking plateau or have differing halves (extended in the
+  next round). The replica-consistency test was mis-calibrated (chi-squared
+  null for estimated errors) and was corrected after these results were
+  seen (disclosed in the change log); over all states the replicas scatter
+  19 % more in variance than the block errors predict, so all block errors
+  are now inflated by 1.09.
+* Gate: D2 accepted at ρ* = 0.005 with N = 1000; D3 and D4 wait for the
+  flagged replicas and, for D4 at 0.005, more replicas (next
+  `./full.sh extend-s1`, ≈ 50 core-hours). Not ready for Stage 2.
+
 Every change of criterion is listed with its reason in section 10 of
 `validation_report.md` (`patchy/report1.py`, `CHANGES`). Stage 2 is not
 prepared until `stage1.py gate` on the extended campaign reports

@@ -164,3 +164,38 @@ def test_committed_virial_coefficients_cover_the_models():
             assert c["K_quadrature"] == pytest.approx(c["K_design"], rel=1e-9)
             assert abs(c["K_mc"] - c["K_design"]) < 4 * c["K_mc_se"]
             assert 3.6 < 4 * c["B_MM"] - 2 * c["B_MD"] < 3.9
+
+
+def test_replica_consistency_is_calibrated_for_estimated_errors():
+    """Consistent replicas whose errors are 15-dof estimates: the simulated
+    p-values are ~uniform (about 1 % below 0.01), the naive chi-squared ones
+    are not; a shifted replica is still detected."""
+    rng = np.random.default_rng(5)
+    p_sim, p_chi = [], []
+    for _ in range(300):
+        sig = rng.uniform(0.008, 0.02, 12)
+        y = rng.normal(0.02, sig)
+        s = sig * np.sqrt(rng.chisquare(15, 12) / 15)
+        q, p = gate1.replica_consistency(y, s, samples=4000)
+        p_sim.append(p)
+        p_chi.append(gate1.chi2_sf(q, 11))
+    assert np.mean(np.array(p_sim) < 0.05) < 0.09
+    assert np.mean(np.array(p_chi) < 0.05) > np.mean(np.array(p_sim) < 0.05)
+    y = np.full(8, 0.02)
+    y[0] += 0.1
+    assert gate1.replica_consistency(y, np.full(8, 0.01), samples=4000)[1] < 1e-3
+
+
+def test_density_policies():
+    sp = []
+    for D, ok01 in [(2, True), (3, True), (4, False)]:
+        for rho in (0.005, 0.01, 0.02):
+            acc = rho == 0.005 or (rho == 0.01 and ok01)
+            sp.append({"D": D, "rho": rho, "verdict": "accepted (dilute)" if acc else "not dilute", "design": True,
+                       "matching": True, "converged": True, "homogeneous": True})
+    per = gate1.recommend(sp, {}, "per-family")
+    com = gate1.recommend(sp, {}, "common")
+    assert [per[f]["density"] for f in ("D2", "D3", "D4")] == [0.01, 0.01, 0.005]
+    assert [com[f]["density"] for f in ("D2", "D3", "D4")] == [0.005, 0.005, 0.005]
+    assert com["D4"]["sensitivity_densities"] == [0.01, 0.02]
+    assert not com["D2"]["size_validated"]  # no finite-size series given

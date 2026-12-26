@@ -186,6 +186,13 @@ python3 pipeline/stage2.py collect
 python3 pipeline/stage2.py gate --write
 ```
 
+Correction of 2026-12-26 (after extension round 1; see the methodology
+table at the top of the Stage-2 report): the stable-bond rates use a grid of
+bond ages in units of the collision time, up to half the run (before: fixed
+ages up to 100, too short at ρ* = 0.005). `collect` analyses every run that
+has a results.json at its time, also runs stopped by a time limit or a
+cancel (`--completed-only`: finished runs only).
+
 The pilot campaign (2026-12-21, common-density policy; `patchy/pilot2.py`):
 
 * **States**: the production states of `gates/stage1.json` — all 12 models

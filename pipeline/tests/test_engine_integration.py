@@ -3,6 +3,7 @@ the same trajectory and the same series as an uninterrupted run (nothing
 duplicated, nothing dropped), and NVE stages run at zero total momentum."""
 
 import json
+import shutil
 import os
 import signal
 import subprocess
@@ -126,3 +127,72 @@ def test_a_longer_last_stage_extends_a_completed_run_exactly(tmp_path):
     other["stages"][-1]["time"] = 30.0
     other["temperature"] = other["temperature"] * 1.01
     assert run(a, other) != 0
+
+
+def test_a_run_whose_continuation_did_not_finish_is_analysed_at_its_last_results(tmp_path):
+    """After an extension the series run on past the time of the previous
+    results.json, and the restart dropped the rows that censored the bonds
+    open at that time. Cut there (kinetics.events_at), the rates, the stable-
+    bond counts at every lag, the composition and the thermo summary equal
+    those of the run as it was before it was extended."""
+    from patchy import equilibrium as eq, kinetics as kin
+    m = io.model(io.load_db(), "D4_dW6.5")
+    c0 = config()
+    cfg = wf.md_config(m, 0.3, 216, 2e-4, 0, c0["stages"], sampling=c0["sampling"])
+    cfg["checkpoint"] = c0["checkpoint"]
+    cfg["stages"][-1]["time"] = 20.0
+    longer = json.loads(json.dumps(cfg))
+    longer["stages"][-1]["time"] = 50.0
+    a = str(tmp_path / "a")
+    assert run(a, cfg) == 0
+    before = kin.rates(a, m, collision_time=0.5)
+    comp, th = eq.composition(a, m), eq.thermo_summary(a)
+    ev = kin.load_events(a)
+    assert (ev["kind"] == 0).sum() >= 3 and (ev["left_censored"] > 0.5).any()  # open bonds, one from before t0
+    shutil.copy(os.path.join(a, "results.json"), os.path.join(a, "results.round1.json"))
+    assert run(a, longer) == 0
+    shutil.copy(os.path.join(a, "results.round1.json"), os.path.join(a, "results.json"))
+    after = kin.rates(a, m, collision_time=0.5)
+    t1 = io.read_json(os.path.join(a, "results.json"))["time"]
+    assert after["cut_at"] == t1 and after["left_open_at_end"] >= 1
+    assert io.series(a, "bonds")[0][:, 0].max() > t1 + 20  # the series did run on
+    for k in ("formations", "dissociations", "bound_time", "pair_time", "kb", "kf", "K_eq_rt", "K_eq_committed",
+              "lifetime_rmean", "tau_chem_rates"):
+        assert after[k] == before[k], k
+    assert after["survival"] == before["survival"]
+    for x, y in zip(before["stable"]["rows"], after["stable"]["rows"], strict=True):
+        for k in ("lag", "nf", "nd", "P"):
+            assert x[k] == y[k], k
+        assert x["B"] == pytest.approx(y["B"], rel=1e-12, abs=1e-9)
+    assert eq.composition(a, m)["by_cutoff"] == comp["by_cutoff"]
+    assert eq.thermo_summary(a) == th
+
+
+def test_a_cancelled_run_is_analysed_at_its_last_checkpoint(tmp_path):
+    """A run stopped by a signal (time limit, scancel) has results.json and
+    checkpoint.json of the same save and an event table without the rows that
+    censor its open bonds. Censored from the checkpoint (exact) or
+    reconstructed from the events, the rates are the same."""
+    from patchy import kinetics as kin
+    m = io.model(io.load_db(), "D4_dW6.5")
+    c0 = config()
+    cfg = wf.md_config(m, 0.3, 216, 2e-4, 0, c0["stages"], sampling=c0["sampling"])
+    cfg["checkpoint"] = c0["checkpoint"]
+    cfg["stages"][-1]["time"] = 1000.0
+    a = str(tmp_path / "a")
+    assert run(a, cfg, interrupt_after=12.0) == 2
+    assert io.status(a)["state"] == "incomplete"
+    t_end = io.read_json(os.path.join(a, "results.json"))["time"]
+    assert t_end > 30.0 and not np.any(kin.load_events(a)["kind"] == 0)
+    exact = kin.rates(a, m, collision_time=0.5)
+    assert exact["open_bonds_from"] == "checkpoint" and exact["cut_at"] == t_end
+    os.rename(os.path.join(a, "checkpoint.json"), os.path.join(a, "checkpoint.hidden"))
+    rec = kin.rates(a, m, collision_time=0.5)
+    assert rec["open_bonds_from"] == "reconstructed"
+    assert rec["left_open_at_end"] == exact["left_open_at_end"]
+    for k in ("formations", "dissociations", "bound_time", "kb", "kf", "lifetime_rmean"):
+        assert rec[k] == exact[k], k
+    assert rec["survival"] == exact["survival"]
+    for x, y in zip(exact["stable"]["rows"], rec["stable"]["rows"], strict=True):
+        assert (x["lag"], x["nf"], x["nd"], x["P"]) == (y["lag"], y["nf"], y["nd"], y["P"])
+        assert x["B"] == pytest.approx(y["B"], rel=1e-12, abs=1e-9)

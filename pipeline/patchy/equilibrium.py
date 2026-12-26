@@ -55,7 +55,7 @@ def composition(run_dir, model=None, skip_fraction=0.0):
     if kind == "md":
         res = io.read_json(os.path.join(run_dir, "results.json"))
         t0 = res["time"] - res["production_time"]
-        x = x[x[:, 0] >= t0 - 1e-12]
+        x = x[(x[:, 0] >= t0 - 1e-12) & (x[:, 0] <= res["time"] + 1e-9)]  # rows of an unfinished continuation: out
     else:
         x = x[int(skip_fraction * len(x)):]
     cut_cols = [c for c in cols if c.startswith("pairs_r<")]
@@ -192,7 +192,7 @@ def thermo_summary(run_dir):
         return {"error": "no thermo"}
     res = io.read_json(os.path.join(run_dir, "results.json"))
     t0 = res["time"] - res["production_time"]
-    x = x[x[:, 0] >= t0 - 1e-12]
+    x = x[(x[:, 0] >= t0 - 1e-12) & (x[:, 0] <= res["time"] + 1e-9)]
     if len(x) < 4:
         return {"error": "too few production rows"}
     c = lambda n: io.column(x, cols, n)  # noqa: E731

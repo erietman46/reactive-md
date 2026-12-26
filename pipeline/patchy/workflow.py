@@ -214,7 +214,11 @@ def task_state(t, stale_hours=2.0):
     if s == "missing":
         return "pending"
     if s == "running":
-        age = time.time() - os.path.getmtime(os.path.join(d, "status.json"))
+        # status.json is written at the start and the end only; a running
+        # patchy_md rewrites checkpoint.json (every 30 min) and appends to its series
+        last = max(os.path.getmtime(p) for p in (os.path.join(d, f) for f in
+                   ("status.json", "checkpoint.json", "thermo.bin", "bonds.bin")) if os.path.exists(p))
+        age = time.time() - last
         return "stale" if age > stale_hours * 3600 else "running"
     if s == "completed":
         res = "results.json" if t["kind"] == "md" else "mc_results.json"

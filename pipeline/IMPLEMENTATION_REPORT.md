@@ -304,6 +304,40 @@ Green-Kubo error used for production planning is taken at the plateau cut
 (select_window) rather than the running integral at the last lag; (v) a
 state is rejected if its MD composition differs from the Stage-1 K_app.
 
+**Stage 2 pilots, rounds 0-2, and a correction (2026-12-26).** The first
+round (84 pilots) and extension round 1 (all 84 lengthened; four 24-h job
+segments, finished 2026-12-25) left none of the 21 pilot states resolved;
+round 2 was booked at 6,583 core-hours. 15 of the 21 states were blocked by
+"no plateau of the lag-filtered rates". Cause, an error in the design of the
+campaign found after seeing the data: the stable-bond rates were computed on
+a fixed grid of bond ages 0-100 time units, and the plateau test of a lag
+needs a later one, so no plateau beyond 50 could be found. The grid had been
+chosen at ρ* = 0.05 (collision time ≈ 3); at the common density 0.005 the
+collision time is 28.2, a bond needs several collisions to be stabilised,
+and the rates still change with age beyond 50, so no run length could have
+resolved those states. Round 2 was stopped by the investigator after about
+20 h (`scancel`; every run keeps its checkpoint and can be continued). The
+grid is now in units of the collision time of the state (0 and the 1-2-5
+sequence from 0.02 t_coll up to half the run, `kinetics.stable_lags`); the
+plateau test and its 5 % level are unchanged. Test: bonds born excited,
+breaking at rate 0.05 or stabilised at rate 1/56 and then breaking at
+2·10⁻⁴ (10 random seeds): the old grid finds no plateau in any of them, the
+new one finds it at 5-10 collision times in all ten and recovers the
+stable-bond rate within 1.5 standard errors
+(`tests/test_stage2_pilots.py::test_the_collision_time_lag_grid_finds_the_plateau_the_fixed_grid_cannot`).
+`collect` now analyses every run at the time of its results.json (patchy_md
+rewrites it with the checkpoint at every save, also at a time limit or a
+cancel); later series rows are left out and the bonds open at that time
+are censored from the checkpoint (`kinetics.events_at`; exact against a run
+that ended there, and against an independent reconstruction from the event
+rows, `tests/test_engine_integration.py`). Provisional, from the round-1
+plan with the old grid (6 states with a plateau): the chemical relaxation
+time is 10-30× the database estimate (D2_dW8 ≈ 5,400, D3_dW7 ≈ 7,600,
+D4_dW6.5 ≈ 11,400, D2_dW9 ≈ 17,000, D4_dW9 ≈ 92,000 time units). With the
+criterion of 20 τ_chem per replica, D4_dW9 alone would need ≈ 1.8·10⁶ time
+units per replica, beyond the 250 core-hour budget. Both statements are to
+be checked by the re-analysis with the corrected grid.
+
 ## 4. What requires the cluster (not run)
 
 * Stage 1 at full statistics: 2·10⁵ MC cycles × 4 replicas for D = 2, 3, 4 ×

@@ -206,7 +206,9 @@ def state_transport(dirs, db):
     tau_chem = float("nan")
     if not cfg["model"].get("nonreactive"):
         try:
-            rates = [kin.rates(d) for d in dirs]
+            mdl = io.model(db, cfg["model_id"])
+            tc = min(mdl["states"], key=lambda x: abs(x["rho"] - cfg["density"]))["collision_time"]
+            rates = [kin.rates(d, collision_time=tc) for d in dirs]  # lag grid in collision times (2026-12-26)
             k = kin.combine(rates)
             out["kinetics"] = {kk: k[kk] for kk in ["kf", "kb", "tau_chem", "K_kin", "K_eq_rt"]}
             out["kinetics"]["formations"] = k["formations"]

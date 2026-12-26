@@ -454,13 +454,15 @@ def analyse_run(d, db):
     cfg = io.read_json(os.path.join(d, "config.json"))
     m = io.model(db, cfg["model_id"])
     res = io.read_json(os.path.join(d, "results.json"))
-    r = kin.rates(d, m)
+    st = min(m["states"], key=lambda x: abs(x["rho"] - cfg["density"]))
+    r = kin.rates(d, m, collision_time=st["collision_time"])
     th = eq.thermo_summary(d)
     comp = eq.composition(d, m)
     out = {"run": os.path.basename(d), "dir": d, "model": m["id"], "D": m["family_D"], "dW": m["dW_target"],
            "rho": cfg["density"], "N": cfg["n"], "dt": cfg["dt"], "tag": "dtcheck" if "_dtcheck_" in d else "nve",
            "duration": res["production_time"], "seconds_per_step": res["seconds_per_step"],
            "wall_seconds": res.get("wall_seconds"), "kinetics": r, "thermo": th,
+           "state": io.status(d).get("state"), "analysed_at": res["time"],
            "f_units_md": comp["by_cutoff"][0]["f_units"] if "by_cutoff" in comp else None,
            "K_md": comp["by_cutoff"][0]["K_comb"] if "by_cutoff" in comp else None}
     try:
@@ -530,7 +532,12 @@ def aggregate(rs, m, dirs, ref=None):
          "replicas": len(rs),
          "duration_total": sum(r["duration"] for r in rs), "kinetics": k,
          "class": kin.classify(k, CRITERIA["min_events"], CRITERIA["min_tau"], run_per_replica),
-         "stable_lag": stb.get("plateau_lag"), "kf_stable": stb.get("kf", float("nan")),
+         "stable_lag": stb.get("plateau_lag"),
+         "stable_lag_collisions": stb["plateau_lag"] / st["collision_time"] if stb.get("plateau_lag") is not None
+         else None,
+         "max_lag": max((r["lag"] for r in stb.get("rows", [])), default=None),
+         "unfinished_continuations": sum(r.get("state") != "completed" for r in rs),
+         "kf_stable": stb.get("kf", float("nan")),
          "kb_stable": stb.get("kb", float("nan")), "kf_stable_rel": stb.get("kf_rel", float("nan")),
          "kb_stable_rel": stb.get("kb_rel", float("nan")), "stable_events": [stb.get("nf"), stb.get("nd")],
          "K_kin_stable": stb.get("K_kin", float("nan")), "K_eq_stable": stb.get("K_eq", float("nan")),
@@ -584,7 +591,11 @@ def cmd_collect(a):
     ref = equilibrium_reference()
     rows = []
     for d in sorted(glob.glob(sdir("pilot", "*"))):
-        if io.status(d).get("state") != "completed" or not os.path.exists(os.path.join(d, "results.json")):
+        # a run with a results.json is analysed at its time (the last save:
+        # end of the run, checkpoint, time limit or cancel); --completed-only:
+        # finished runs only, as before 2026-12-26
+        if not os.path.exists(os.path.join(d, "results.json")) or \
+                (a.completed_only and io.status(d).get("state") != "completed"):
             continue
         try:
             rows.append(analyse_run(d, db))
@@ -752,8 +763,29 @@ def cmd_gate(a):
     return 0
 
 
+METHOD_CHANGES = [
+    "## Changes of the Stage-2 methodology", "",
+    "| date | before | after | reason |", "|---|---|---|---|",
+    "| 2026-12-26 | Stable-bond rates on a fixed lag grid 0, 0.5, 1, 2, 5, 10, 20, 50, 100 time units; the plateau "
+    "test of the last lag needs a later one, so no plateau beyond L = 50 could be found | Lag grid in units of "
+    "the collision time t_coll of the state: 0 and the 1-2-5 sequence from 0.02 t_coll up to half the run "
+    "(kinetics.stable_lags); plateau test and its 5 % level unchanged | Error in the design of the pilot "
+    "campaign, found after extension round 1 (so after seeing the data): the grid had been chosen for "
+    "rho* = 0.05 (t_coll ~ 3); at the common density 0.005 (t_coll = 28.2) a bond needs several collisions to "
+    "be stabilised, the rates still change with age beyond 50, and 15 of 21 states were extended for a "
+    "plateau that no run length could show (round 2 stopped by the investigator on 2026-12-26). |",
+    "| 2026-12-26 | Only finished runs analysed | Every run with a results.json, at its time: patchy_md rewrites "
+    "results.json and checkpoint.json together at every save (end of the run, every 30 min, time limit, cancel); "
+    "series rows after it are left out and the bonds open at that time, censored by patchy_md only at the end "
+    "of a run, are censored from the checkpoint (kinetics.events_at); `collect --completed-only` restores the "
+    "old selection | Analysis of the pilots after round 2 was stopped (round 1 and the part of round 2 that "
+    "ran); the runs keep their checkpoints and can be continued. |", ""]
+
+
 def write_report(summary):
-    L = ["# Stage 2 report: kinetics and pilots", "", f"Generated {summary['time']}, commit `{summary['git_commit']}`.", "",
+    L = ["# Stage 2 report: kinetics and pilots", "", f"Generated {summary['time']}, commit `{summary['git_commit']}`.", ""]
+    L += METHOD_CHANGES
+    L += [
          "## All committed events (barrier crossings, including collision complexes)", "",
          "| model | ρ | N | reps | k_f (±95%) | k_b (±95%) | k_f/k_f,TST | K_kin/K_eq | τ_chem (ACF) | events f/d |",
          "|---|---|---|---|---|---|---|---|---|---|"]
@@ -764,15 +796,18 @@ def write_report(summary):
                  f"{e['K_kin'] / e['K_eq'] if e['K_eq'] else float('nan'):.3f} | {e['tau_chem']:.3g} | "
                  f"{k['formations']}/{k['dissociations']} |")
     L += ["", "## Stable bonds (lag-filtered rates at the plateau lag; pooled Poisson errors)", "",
-          "| model | ρ | lag | k_f (rel. err) | k_b (rel. err) | stabilised fraction | K_kin/K_eq | τ_chem | lifetime | events f/d | class |",
-          "|---|---|---|---|---|---|---|---|---|---|---|"]
+          "| model | ρ | N | lag (t_coll) | k_f (rel. err) | k_b (rel. err) | stabilised fraction | K_kin/K_eq | τ_chem | lifetime | events f/d | class |",
+          "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for e in summary["states"]:
         lag = e.get("stable_lag")
         if lag is None:
-            L.append(f"| {e['model']} | {e['rho']:g} | none | – | – | – | – | – | – | – | {e['class']} |")
+            ml = e.get("max_lag")
+            L.append(f"| {e['model']} | {e['rho']:g} | {e['N']} | none up to {_f(ml, '.3g')} | – | – | – | – | – | – | – "
+                     f"| {e['class']} |")
             continue
         nf, nd = e["stable_events"]
-        L.append(f"| {e['model']} | {e['rho']:g} | {lag:g} | {e['kf_stable']:.3g} ({e['kf_stable_rel']:.2f}) | "
+        L.append(f"| {e['model']} | {e['rho']:g} | {e['N']} | {lag:.3g} ({_f(e.get('stable_lag_collisions'), '.2g')}) | "
+                 f"{e['kf_stable']:.3g} ({e['kf_stable_rel']:.2f}) | "
                  f"{e['kb_stable']:.3g} ({e['kb_stable_rel']:.2f}) | {e['stabilised_fraction']:.3f} | "
                  f"{e['K_kin_stable'] / e['K_eq_stable']:.3f} | {e['tau_chem_stable']:.4g} | "
                  f"{e['lifetime_stable']:.4g} | {nf}/{nd} | {e['class']} |")
@@ -931,6 +966,8 @@ def main(argv=None):
     p.add_argument("--jobs", type=int, default=None)
     p = sub.add_parser("collect")
     p.add_argument("--n-ref", type=int, default=1000)
+    p.add_argument("--completed-only", action="store_true",
+                   help="analyse finished runs only (default: every run with a results.json, at its time)")
     p = sub.add_parser("gate")
     p.add_argument("--write", action="store_true")
     p.add_argument("--dt", type=float, default=None)

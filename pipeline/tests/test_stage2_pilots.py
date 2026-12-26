@@ -5,6 +5,7 @@ production size."""
 import math
 
 import numpy as np
+import pytest
 
 from patchy import pilot2
 
@@ -111,3 +112,58 @@ def test_unresolved_pilots_are_not_compared():
     assert pilot2.size_comparison(states, 1000)["D2_dW7"]["verdict"] == "different"
     c = pilot2.size_comparison(states, 1000, resolved={("D2_dW7", 1000)})
     assert c["D2_dW7"]["verdict"] == "inconclusive" and c["D2_dW7"]["unresolved_pilots"] == [8000]
+
+
+def _two_population_bonds(seed=3, n=6000, T=2.0e6, a=0.05, s=1 / 56, c=2e-4):
+    """Bonds born excited: they break at rate a, or are stabilised by
+    collisions at rate s and then break at rate c (a dilute gas: t_coll ~ 28,
+    the hazard keeps falling until ~10 collision times)."""
+    rng = np.random.default_rng(seed)
+    born = np.sort(rng.uniform(0, T, n))
+    first = rng.exponential(1 / (a + s), n)
+    stab = rng.random(n) < s / (a + s)
+    life = np.where(stab, first + rng.exponential(1 / c, n), first)
+    end = born + life
+    done = end <= T
+    t = np.concatenate([born, end[done], np.full((~done).sum(), T)])
+    kind = np.concatenate([np.ones(n), -np.ones(done.sum()), np.zeros((~done).sum())])
+    lifetime = np.concatenate([np.zeros(n), life[done], T - born[~done]])
+    o = np.argsort(t, kind="stable")
+    ev = {"t": t[o], "kind": kind[o], "lifetime": lifetime[o], "left_censored": np.zeros(len(t))}
+    grid = np.linspace(0, T, 2001)
+    return ev, grid, np.full(len(grid), 1000.0), c
+
+
+def test_the_collision_time_lag_grid_finds_the_plateau_the_fixed_grid_cannot():
+    """With t_coll = 28.2 (rho* = 0.005) the old grid (lags <= 100, plateau
+    testable up to 50) finds no plateau however long the run; the grid in
+    collision times reaches the stable bonds and recovers their rate."""
+    from patchy import kinetics as kin
+    ev, t, nm, c = _two_population_bonds()
+    m = np.ones(len(ev["t"]), bool)
+    old = kin.stable_from_counts(kin.stable_counts(ev, m, 0.0, t[-1], t, nm, 1e5))
+    assert old["plateau_lag"] is None
+    assert max(r["lag"] for r in old["rows"]) == 100
+    new = kin.stable_from_counts(kin.stable_counts(ev, m, 0.0, t[-1], t, nm, 1e5,
+                                                   lags=kin.stable_lags(t[-1], 28.2)))
+    assert new["plateau_lag"] is not None and new["plateau_lag"] >= 100
+    assert abs(new["kb"] / c - 1) < 3 * new["kb_rel"]
+    assert kin.stable_lags(16000, 28.2)[-1] < 8000 and kin.stable_lags(16000, 28.2)[1] == pytest.approx(0.564)
+    assert kin.stable_lags(16000)[:9] == kin.STABLE_LAGS
+
+
+def test_a_running_task_is_stale_only_when_none_of_its_files_moves(tmp_path):
+    from patchy import workflow as wf
+    import json
+    import os
+    import time
+    d = tmp_path / "r"
+    d.mkdir()
+    (d / "status.json").write_text(json.dumps({"state": "running"}))
+    old = time.time() - 5 * 3600
+    os.utime(d / "status.json", (old, old))
+    (d / "checkpoint.json").write_text("{}")
+    t = {"dir": str(d), "kind": "md"}
+    assert wf.task_state(t) == "running"
+    os.utime(d / "checkpoint.json", (old, old))
+    assert wf.task_state(t) == "stale"

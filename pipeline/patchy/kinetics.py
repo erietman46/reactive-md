@@ -40,7 +40,94 @@ def load_events(run_dir):
     return {c: x[:, k] for k, c in enumerate(cols)}
 
 
-def rates(run_dir, model=None):
+FORMATION, DISSOCIATION, CENSORED = 1.0, -1.0, 0.0
+
+
+def checkpoint_open_bonds(run_dir, t_end):
+    """The committed bonds open at t_end, [(i, j, start, left_censored,
+    recrossings)], from checkpoint.json when it was saved at t_end (patchy_md
+    writes results.json and checkpoint.json together at every save), else
+    None."""
+    p = os.path.join(run_dir, "checkpoint.json")
+    if not os.path.exists(p):
+        return None
+    ck = io.read_json(p)
+    if abs(ck["state"]["time"] - t_end) > 1e-9:
+        return None
+    n = ck["config"]["n"]  # the key of a pair is i * n + j (kinetics.rs)
+    out = []
+    for key, o in ck["acc"]["kinetics"]["open"].items():
+        k = int(key)
+        out.append((k // n, k % n, o["start"], bool(o["left_censored"]), o.get("recrossings", 0)))
+    return sorted(out)
+
+
+def events_at(ev, t_end, n_bound_end=None, t_left=None, open_bonds=None):
+    """The event table of the run as it ends at t_end, its open bonds
+    censored there (the rows patchy_md writes only when a run completes; a
+    results.json saved at a checkpoint, at a time limit or at a cancel, or
+    one followed by an unfinished continuation, has none). Rows after t_end
+    are dropped. The open bonds come from `open_bonds` (the checkpoint saved
+    at t_end, exact); without it they are reconstructed: those formed in the
+    run from their formation rows without a later dissociation row of the
+    same pair, the left-censored ones (bound when the production began, no
+    formation row) by count, n_bound_end (committed bonds at t_end) minus the
+    formed ones, with lifetime t_end - t_left and pair index -1 (only their
+    number and time in the run enter the rates; t_left is the first kinetics
+    check of the production, where patchy_md starts their clock)."""
+    keep = ev["t"] <= t_end + 1e-9
+    old = {c: v[keep] for c, v in ev.items()}
+    kind = old["kind"]
+    if np.any(kind == CENSORED):  # an end censored earlier inside the kept part: refuse rather than double count
+        raise ValueError("events_at: censoring rows before t_end")
+    if open_bonds is not None:
+        rows = [(t_end, float(i), float(j), CENSORED, t_end - st, 1.0 if left else 0.0, float(rc))
+                for i, j, st, left, rc in open_bonds]
+        n_left = sum(1 for b in open_bonds if b[3])
+    else:
+        i, j = old["i"].astype(np.int64), old["j"].astype(np.int64)
+        open_ = {}
+        for r in range(len(kind)):
+            if kind[r] == FORMATION:
+                open_[(i[r], j[r])] = old["t"][r]
+            elif kind[r] == DISSOCIATION:
+                open_.pop((i[r], j[r]), None)
+        n_left = int(round(n_bound_end)) - len(open_)
+        if n_left < 0:
+            raise ValueError(f"events_at: {len(open_)} bonds formed and open at t_end, "
+                             f"but {n_bound_end} committed bonds")
+        rows = [(t_end, a, b, CENSORED, t_end - tf, 0.0, 0.0) for (a, b), tf in sorted(open_.items())]
+        rows += [(t_end, -1.0, -1.0, CENSORED, t_end - t_left, 1.0, 0.0)] * n_left
+    cols = ("t", "i", "j", "kind", "lifetime", "left_censored", "recrossings")
+    out = {c: np.concatenate([old[c], np.asarray([r[k] for r in rows], float)]) for k, c in enumerate(cols)}
+    out["_left_open_at_end"] = n_left
+    return out
+
+
+def stable_lags(T, collision_time=None):
+    """The lag grid of the stable-bond rates: 0 and the 1-2-5 sequence from
+    0.02 collision times up to (not including) half the run T. Without a
+    collision time, the same sequence in time units from 0.5. (The grid
+    before 2026-12-26, STABLE_LAGS, stopped at 100 time units whatever the
+    collision time and the run length.)"""
+    unit, first = (collision_time, 0.02) if collision_time else (1.0, 0.5)
+    lags = [0.0]
+    for e in range(-3, 12):
+        for m in (1, 2, 5):
+            x = m * 10.0 ** e
+            if x < first * (1 - 1e-9):
+                continue
+            if x * unit >= 0.5 * T:
+                return tuple(lags)
+            lags.append(x * unit)
+    return tuple(lags)
+
+
+def rates(run_dir, model=None, collision_time=None):
+    """Rates of one run at the time of its results.json (the last save of
+    patchy_md: the end of the run, or a checkpoint, time limit or cancel);
+    series rows recorded after it are left out and the bonds open then are
+    censored (events_at)."""
     res = io.read_json(os.path.join(run_dir, "results.json"))
     b, bc = io.series(run_dir, "bonds")
     ev = load_events(run_dir)
@@ -48,8 +135,22 @@ def rates(run_dir, model=None):
     V = res["volume"]
     out = {"run": run_dir, "N": N, "V": V}
     k = res["kinetics"]
+    t_end = res["time"]
+    b = b[b[:, bc.index("t")] <= t_end + 1e-9]
     t = io.column(b, bc, "t")
     nb = io.column(b, bc, "committed_bound")
+    final = ev is not None and bool(np.any((ev["kind"] == CENSORED) & (np.abs(ev["t"] - t_end) < 1e-6)))
+    if ev is not None and not final:
+        # results.json of a save that is not the end of the run (checkpoint,
+        # time limit, cancel), or one followed by an unfinished continuation
+        ob = checkpoint_open_bonds(run_dir, t_end)
+        if ob is not None or np.any(ev["t"] > t_end + 1e-9) or nb[-1] > 0:
+            cfg = io.read_json(os.path.join(run_dir, "config.json"))
+            t_left = res["time"] - res["production_time"] + res["dt"] * cfg["sampling"]["kinetics_every"]
+            ev = events_at(ev, t_end, nb[-1], t_left, open_bonds=ob)
+            out["left_open_at_end"] = ev.pop("_left_open_at_end")
+            out["cut_at"] = t_end
+            out["open_bonds_from"] = "checkpoint" if ob is not None else "reconstructed"
     # production part only: times after the start of the production stage
     t0 = res["time"] - res["production_time"]
     sel = t >= t0 - 1e-12
@@ -101,7 +202,9 @@ def rates(run_dir, model=None):
             out["recrossings_per_bond"] = float(rec.mean())
     # rates of stable bonds: bonds that survive at least a lag L
     if ev is not None:
-        out["stable"] = stable_counts(ev, m_ev, t0, t[-1], t, nm, V)
+        out["stable"] = stable_counts(ev, m_ev, t0, t[-1], t, nm, V,
+                                      lags=stable_lags(t[-1] - t0, collision_time))
+        out["collision_time"] = collision_time
     # barrier-top crossing flux and transmission
     tt = k["tracked_time"]
     out["crossings_in"] = k["crossings_in"]
@@ -128,7 +231,7 @@ def rates(run_dir, model=None):
 STABLE_LAGS = (0.0, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0)
 
 
-def stable_counts(ev, m_ev, t0, te, t, nm, V, lags=STABLE_LAGS):
+def stable_counts(ev, m_ev, t0, te, t, nm, V, lags=STABLE_LAGS):  # STABLE_LAGS: the grid before 2026-12-26
     """Event counts and exposures of bonds that survive at least a lag L.
 
     Committed bonds formed in a dilute gas are of two kinds: collision

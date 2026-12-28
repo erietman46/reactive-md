@@ -1,0 +1,13 @@
+production states 0 (0 core-h), unresolved 12
+  UNRESOLVED D2_dW6.5 rho 0.005 N 1000: size requirement not established (inconclusive): extend the size series; run/tau_chem 19.8 < 20
+  UNRESOLVED D2_dW7 rho 0.005 N 1000: size requirement not established (inconclusive): extend the size series; run/tau_chem 14.9 < 20
+  UNRESOLVED D2_dW8 rho 0.005 N 1000: size requirement not established (inconclusive): extend the size series; run/tau_chem 10.1 < 20
+  UNRESOLVED D2_dW9 rho 0.005 N 1000: size requirement not established (inconclusive): extend the size series; run/tau_chem 6.2 < 20
+  UNRESOLVED D3_dW6.5 rho 0.005 N 1000: size requirement not established (inconclusive): extend the size series; run/tau_chem 8.5 < 20
+  UNRESOLVED D3_dW7 rho 0.005 N 1000: size requirement not established (inconclusive): extend the size series; MD composition differs from the Stage-1 K_app: +0.178 [+0.058, +0.298]; run/tau_chem 7.5 < 20
+  UNRESOLVED D3_dW8 rho 0.005 N 1000: size requirement not established (inconclusive): extend the size series; run/tau_chem 2.4 < 20
+  UNRESOLVED D3_dW9 rho 0.005 N 1000: size requirement not established (inconclusive): extend the size series; run/tau_chem 3.8 < 20
+  UNRESOLVED D4_dW6.5 rho 0.005 N 1000: size requirement not established (inconclusive): extend the size series; run/tau_chem 6.0 < 20
+  UNRESOLVED D4_dW7 rho 0.005 N 1000: size requirement not established (inconclusive): extend the size series; run/tau_chem 4.1 < 20
+  UNRESOLVED D4_dW8 rho 0.005 N 1000: size requirement not established (inconclusive): extend the size series; run/tau_chem 2.9 < 20
+  UNRESOLVED D4_dW9 rho 0.005 N 1000: size requirement not established (inconclusive): extend the size series; run/tau_chem 2.5 < 20

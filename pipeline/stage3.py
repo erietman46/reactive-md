@@ -1,14 +1,22 @@
 #!/usr/bin/env python3
 """Stage 3 - production MD and transport properties.
 
-    python3 pipeline/stage3.py reference                 # dilute-gas CE reference of the truncated LJ (exact scattering)
-    python3 pipeline/stage3.py prepare-validation [opt]  # transport benchmarks (LJ point particles, nonreactive
-                                                         #   two-site monomers, sampling/dt checks of a reactive state)
-    python3 pipeline/stage3.py prepare-production        # replicas of the reviewed Stage-2 production matrix only
+Scope A (2026-12-28): D, eta, lambda and the reaction kinetics of the 12
+validated models at rho* = 0.005, T* = 1, dt* = 5e-5 (criteria: patchy/plan3.py).
+
+    python3 pipeline/stage3.py plan [--write] [--write-gate]  # budget from the Stage-2 pilots -> results/stage3/plan.md
+    python3 pipeline/stage3.py prepare [--dry-run]            # phase 1 (needs the approved gates/stage3_plan.json)
+    python3 pipeline/stage3.py extend --phase 1|2 --campaign NAME [--dry-run]   # one adaptive round
+    python3 pipeline/stage3.py rerun CAMPAIGN                 # unfinished runs of a campaign
     python3 pipeline/stage3.py status [--resubmit]
     python3 pipeline/stage3.py run-local CAMPAIGN
-    python3 pipeline/stage3.py collect [--group validation|production]
-                                                         # GK + Helfand + D, UQ, theory -> stage3/<group>.json, figures
+    python3 pipeline/stage3.py collect                        # analyses -> stage3/summary.json, report.md
+
+Transport benchmarks (unchanged):
+
+    python3 pipeline/stage3.py reference                 # dilute-gas CE reference of the truncated LJ (exact scattering)
+    python3 pipeline/stage3.py prepare-validation [opt]  # LJ point particles, nonreactive two-site monomers, dt checks
+    python3 pipeline/stage3.py collect-validation
 
 Every reported coefficient carries its value, 95 % replica interval, the
 selected correlation window, production duration, replica count and
@@ -33,6 +41,7 @@ import glob
 import json
 import math
 import os
+import shutil
 import sys
 import time
 
@@ -42,10 +51,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 from patchy import io, workflow as wf, transport as tr, kinetics as kin, theory, figures  # noqa: E402
+from patchy import plan3, pilot2  # noqa: E402
 from patchy.stats import replica_ci  # noqa: E402
 
 STAGE = "stage3"
-GATE2 = os.path.join(HERE, "gates", "stage2.json")
+GATE2 = os.path.join(HERE, "gates", "stage2.json")  # the Stage-2 closure record
 LJREF = os.path.join(HERE, "models", "lj_reference.json")
 
 
@@ -129,40 +139,6 @@ def cmd_prepare_validation(a):
     p = wf.write_tasks(STAGE, a.campaign, tasks)
     sb = wf.render_sbatch(p, "stage3.py", cores_per_element=a.cores, partition=a.partition, account=a.account, mem=a.mem_per_cpu)
     print(f"{len(tasks)} validation runs ({sum(t['hours'] for t in tasks):.1f} core-h) -> {p}\nsubmit: sbatch {sb}")
-    return 0
-
-
-def cmd_prepare_production(a):
-    if not os.path.exists(GATE2):
-        raise SystemExit("no gates/stage2.json: run Stage 2 and `stage2.py gate --write`")
-    g = io.read_json(GATE2)
-    if not g.get("reviewed") and not a.allow_unreviewed:
-        raise SystemExit("the production matrix of gates/stage2.json has not been reviewed (set \"reviewed\": true "
-                         "after checking the cost estimates and pilot convergence)")
-    db = io.load_db()
-    tasks = []
-    s2 = io.read_json(os.path.join(wf.ROOT, "stage2", "summary.json"))
-    tau_meas = {(e["model"], e["rho"], e["N"]): e["tau_chem"] for e in s2["states"]}
-    for e in g["production_matrix"]:
-        m = io.model(db, e["model"])
-        dt = e["dt"]
-        tau = tau_meas.get((e["model"], e["rho"], e["N"]), float("nan"))
-        t_eq = max(100.0, 2 * tau) if tau == tau else 100.0
-        for rep in range(e["replicas"]):
-            mc_state = os.path.join(wf.ROOT, "stage1", "mc", wf.mc_id(e["model"], e["rho"], e["N"], rep % a.mc_replicas),
-                                    "state.json")
-            stages = [wf.stage("prep", "langevin", 20.0, gamma=1.0), wf.stage("equilibration", "nve", t_eq),
-                      wf.stage("production", "nve", e["t_production"], sample=True)]
-            cfg = wf.md_config(m, e["rho"], e["N"], dt, rep, stages, tag="prod", sampling=sampling_transport(m, dt),
-                               init={"from": "state", "path": "", "keep_velocities": False})
-            d = sdir("production", cfg["id"])
-            cfg["init"]["path"] = os.path.relpath(mc_state, d)
-            wf.write_run(d, cfg, provenance={"stage": STAGE, "campaign": a.campaign, "gate": os.path.relpath(GATE2, io.REPO),
-                                             "t_eq": t_eq, "tau_chem_measured": tau})
-            tasks.append({"kind": "md", "dir": d, "input": "config.json", "hours": e["core_hours_per_replica"]})
-    p = wf.write_tasks(STAGE, a.campaign, tasks)
-    sb = wf.render_sbatch(p, "stage3.py", cores_per_element=a.cores, partition=a.partition, account=a.account, mem=a.mem_per_cpu)
-    print(f"{len(tasks)} production replicas ({sum(t['hours'] for t in tasks):.0f} core-h) -> {p}\nsubmit: sbatch {sb}")
     return 0
 
 
@@ -411,6 +387,713 @@ def transport_rows(states, db):
     return rows
 
 
+
+# ================================================================ scope A production (2026-12-28)
+#
+# plan -> (approval of gates/stage3_plan.json) -> prepare (phase 1) ->
+# extend --phase 1 (rounds) -> review -> extend --phase 2 (rounds) -> collect
+
+PLAN3 = os.path.join(HERE, "gates", "stage3_plan.json")
+RESULTS3 = os.path.join(HERE, "results", "stage3")
+SUMMARY2 = os.path.join(HERE, "results", "stage2", "summary.json")
+PREDICTIONS = os.path.join(HERE, "models", "analytical_predictions.json")
+
+
+def _s2():
+    import stage2  # the pilots' analysis and run tools (same directory)
+    return stage2
+
+
+# local end-to-end tests only (--criteria / --plan / --summary): a small
+# campaign; prepare and extend then need --allow-unapproved
+_OVERRIDE = {}
+
+
+def _criteria():
+    if "criteria" in _OVERRIDE:
+        return json.loads(json.dumps(_OVERRIDE["criteria"]))
+    return json.loads(json.dumps(plan3.CRITERIA3))
+
+
+def _plan_path():
+    return _OVERRIDE.get("plan", PLAN3)
+
+
+def _summary2_path(a=None):
+    return (getattr(a, "summary", None) if a is not None else None) or _OVERRIDE.get("summary", SUMMARY2)
+
+
+def campaign_states(crit):
+    """(model, N, purpose) of the campaign."""
+    out = [(m, crit["N_production"], "production") for m in crit["models"]]
+    out += [(m, crit["size_test_N"], "size") for m in crit["size_models"]]
+    return out
+
+
+def require_plan(a):
+    """Stage 2 closed and the Stage-3 plan approved with the criteria of this code."""
+    if not os.path.exists(GATE2) or io.read_json(GATE2).get("status") != "closed-unresolved":
+        raise SystemExit("Stage 2 is not closed: python3 pipeline/stage2.py close --write (then commit)")
+    path = _plan_path()
+    if not os.path.exists(path):
+        raise SystemExit("no gates/stage3_plan.json: python3 pipeline/stage3.py plan --write-gate")
+    p = io.read_json(path)
+    if p.get("criteria") != _criteria():
+        raise SystemExit("gates/stage3_plan.json was written with other criteria than patchy/plan3.CRITERIA3: "
+                         "the criteria are frozen; a change needs a new plan and a new approval")
+    if not p.get("approved") and not getattr(a, "allow_unapproved", False):
+        raise SystemExit("the Stage-3 plan is not approved (gates/stage3_plan.json \"approved\": false); "
+                         "review pipeline/results/stage3/plan.md first")
+    return p
+
+
+# ---------------------------------------------------------------- plan and budget
+
+def plan_document(summary, db, crit):
+    b = plan3.plan_budget(summary, crit)
+    bu = plan3.plan_budget(summary, crit, inflate=plan3.UPPER_FACTOR)
+    tot, totu = plan3.budget_totals(b), plan3.budget_totals(bu)
+    # options: the barrier test demonstrable at +-5 %, a +-5 % size test of eta and lambda
+    cb = json.loads(json.dumps(crit))
+    se5 = plan3.barrier_se_needed(crit["barrier_margin"])
+    cb["precision"] = [crit["precision"][0], round(se5, 4)]
+    tb = plan3.budget_totals(plan3.plan_budget(summary, cb))
+    cs = json.loads(json.dumps(crit))
+    cs["size_margin"]["eta"] = cs["size_margin"]["lambda"] = 0.05
+    ts = plan3.budget_totals(plan3.plan_budget(summary, cs))
+    bulk = plan3.bulk_assessment(summary, db, theory, io.model)
+    return {"criteria": crit, "budget": b, "budget_upper": bu, "totals": tot, "totals_upper": totu,
+            "options": {"barrier_5pct": {"precision_phase2": se5, "totals": tb},
+                        "size_5pct_eta_lambda": {"totals": ts}},
+            "barrier_supported_margin_at_target": {
+                "precision": crit["precision"][1],
+                "margin_80pct_power": crit["precision"][1] / se5 * crit["barrier_margin"]},
+            "bulk": bulk, "t_phase1": {f"{r['model']}:{r['N']}": r["phase1"]["t"] for r in b["rows"] + b["size_rows"]},
+            "summary2": {"time": summary.get("time"), "git_commit": summary.get("git_commit")}}
+
+
+def write_plan_md(P):
+    from patchy.plan_text import plan_markdown
+    return plan_markdown(P)
+
+
+def cmd_plan(a):
+    summary = io.read_json(_summary2_path(a))
+    db = io.load_db()
+    crit = _criteria()
+    P = plan_document(summary, db, crit)
+    out_dir = _OVERRIDE.get("results", RESULTS3)
+    text = write_plan_md(P)
+    t = P["totals"]
+    print(f"Stage 3 plan: phase 1 {t['production_phase1']:.0f}, phase 2 {t['production_phase2']:.0f}, "
+          f"size {t['size']:.0f}, campaign {t['campaign']:.0f} core-hours (upper {P['totals_upper']['campaign']:.0f}); "
+          f"pilots reused {t['pilots_reused']:.0f}")
+    if a.write or a.write_gate:
+        os.makedirs(out_dir, exist_ok=True)
+        with open(os.path.join(out_dir, "plan.md"), "w") as f:
+            f.write(text)
+        with open(os.path.join(out_dir, "plan.json"), "w") as f:
+            json.dump(P, f, indent=1, default=float)
+        print(f"-> {os.path.join(out_dir, 'plan.md')}, plan.json")
+    if a.write_gate:
+        gp = _plan_path()
+        if os.path.exists(gp) and io.read_json(gp).get("approved") and not a.force:
+            raise SystemExit(f"{gp} is approved: not overwritten (--force)")
+        g = {"status": "proposed", "approved": False, "approved_by": None, "approved_on": None,
+             "created": time.strftime("%Y-%m-%dT%H:%M:%S"), "git_commit": wf.git_commit(),
+             "criteria": crit, "t_phase1": P["t_phase1"], "totals": P["totals"], "totals_upper": P["totals_upper"],
+             "plan": "pipeline/results/stage3/plan.md",
+             "note": "approval freezes the criteria: set approved = true (with approved_by / approved_on) only "
+                     "after reviewing plan.md; stage3.py prepare refuses an unapproved plan"}
+        with open(gp, "w") as f:
+            json.dump(g, f, indent=1)
+        print(f"-> {gp} (approved: false)")
+    return 0
+
+
+# ---------------------------------------------------------------- prepare (phase 1)
+
+def pdir(*p):
+    return sdir("production", *p)
+
+
+def _round_up(t):
+    step = 10.0 ** math.floor(math.log10(t)) / 10
+    return math.ceil(t / step - 1e-9) * step
+
+
+def _done_time(d):
+    """Production time reached by a run (its checkpoint or results)."""
+    for name in ("results.json",):
+        p = os.path.join(d, name)
+        if os.path.exists(p):
+            r = io.read_json(p)
+            return float(r.get("production_time", 0.0))
+    return 0.0
+
+
+def _set_production(d, cfg, new, campaign, reason):
+    """Production of a run set to `new` (an extension or the continuation of a
+    copied pilot), recorded in provenance.json; incomplete unless reached."""
+    prov_p = os.path.join(d, "provenance.json")
+    prov = io.read_json(prov_p) if os.path.exists(prov_p) else {}
+    old = cfg["stages"][-1]["time"]
+    if os.path.exists(os.path.join(d, "results.json")):
+        k = len(prov.get("extensions", []))
+        shutil.copy(os.path.join(d, "results.json"), os.path.join(d, f"results.before_extension{k + 1}.json"))
+    prov.setdefault("extensions", []).append({
+        "time": time.strftime("%Y-%m-%dT%H:%M:%S"), "git_commit": wf.git_commit(), "campaign": campaign,
+        "stage": STAGE, "from_production_time": old, "to_production_time": new, "reasons": reason})
+    cfg["stages"][-1]["time"] = new
+    with open(os.path.join(d, "config.json"), "w") as fh:
+        json.dump(cfg, fh, indent=1)
+    with open(prov_p, "w") as fh:
+        json.dump(prov, fh, indent=1)
+    if os.path.exists(os.path.join(d, "status.json")) and _done_time(d) < new - 1e-9:
+        stv = io.status(d)
+        stv.update({"state": "incomplete", "message": f"production set from {old:g} to {new:g}"})
+        with open(os.path.join(d, "status.json"), "w") as fh:
+            json.dump(stv, fh)
+
+
+def _hours(cfg, d=None, sps=None):
+    """Core-hours still to run (measured seconds per step when given)."""
+    done = _done_time(d) if d else 0.0
+    rest = max(cfg["stages"][-1]["time"] - done, 0.0)
+    if d is None or done == 0.0:
+        rest = sum(x["time"] for x in cfg["stages"][:-1]) + cfg["stages"][-1]["time"] - done
+    s = sps or wf.bench_seconds_per_step(cfg["n"], cfg["density"])
+    return rest / cfg["dt"] * s / 3600
+
+
+def cmd_prepare(a):
+    """Phase 1: the 4 Stage-2 pilots of every campaign state copied (Stage 2
+    stays untouched) and continued, plus new replicas with the identical
+    protocol from further Stage-1 MC states, all to the phase-1 production
+    of the approved plan."""
+    s2 = _s2()
+    gp = _plan_path()
+    plan = require_plan(a) if not a.dry_run else (io.read_json(gp) if os.path.exists(gp) else None)
+    crit = _criteria()
+    db = io.load_db()
+    summary2 = io.read_json(_summary2_path(a))
+    if plan is None:
+        plan = {"t_phase1": plan_document(summary2, db, crit)["t_phase1"]}
+    sps2 = {(e["model"], e["N"]): e["seconds_per_step"] for e in summary2["states"]}
+    tasks, lines = [], []
+    for mid, n, purpose in campaign_states(crit):
+        R = crit["replicas"] if purpose == "production" else crit["size_replicas"]
+        avail = s2.mc_states_from_summary(mid, crit["rho"]) if a.dry_run else s2.mc_states(mid, crit["rho"])
+        t = pilot2.tiling(n, avail)
+        srcs = avail[t[0]] if t else []
+        k = t[1] if t else 1
+        pilots = []
+        n_pilots = next((e["replicas"] for e in summary2["states"] if e["model"] == mid and e["N"] == n), 0)
+        for rep in range(R):
+            rid = wf.md_id(mid, crit["rho"], n, crit["dt"], rep)
+            p = os.path.join(wf.ROOT, "stage2", "pilot", rid)
+            if os.path.exists(os.path.join(p, "config.json")) or (a.dry_run and rep < n_pilots):
+                pilots.append((rep, p))
+        t1 = plan["t_phase1"].get(f"{mid}:{n}")
+        if t1 is None:
+            lines.append(f"  {mid} N {n}: not in the plan: skipped")
+            continue
+        done = [_done_time(p) for _, p in pilots] if not a.dry_run else []
+        t1 = _round_up(max([t1] + done))
+        sps = sps2.get((mid, n))
+        n_new = 0
+        ref_cfg = io.read_json(os.path.join(pilots[0][1], "config.json")) if pilots and not a.dry_run else None
+        for rep in range(R):
+            rid = wf.md_id(mid, crit["rho"], n, crit["dt"], rep)
+            d = pdir(rid)
+            src_pilot = dict(pilots).get(rep)
+            if src_pilot is None and rep >= len(srcs) and not (a.dry_run and not srcs):
+                lines.append(f"  {mid} N {n}: only {len(srcs)} Stage-1 MC states: {rep} replicas")
+                break
+            if a.dry_run:
+                n_new += src_pilot is None
+                tasks.append({"dir": d, "hours": plan3.core_hours(t1 - (0 if src_pilot is None else
+                                                                        summary2_t(summary2, mid, n)), crit["dt"],
+                                                                  sps or wf.bench_seconds_per_step(n, crit["rho"]))})
+                continue
+            if src_pilot is not None:
+                if not os.path.exists(d):
+                    shutil.copytree(src_pilot, d)
+                    prov = io.read_json(os.path.join(d, "provenance.json"))
+                    prov["continued_from"] = {"stage2_pilot": src_pilot, "copied": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                                              "production_time": _done_time(d)}
+                    with open(os.path.join(d, "provenance.json"), "w") as fh:
+                        json.dump(prov, fh, indent=1)
+                cfg = io.read_json(os.path.join(d, "config.json"))
+                if cfg["stages"][-1]["time"] < t1:  # never shortened (a second prepare after extensions)
+                    _set_production(d, cfg, t1, a.campaign, ["Stage-3 phase 1 (continued Stage-2 pilot)"])
+            else:
+                n_new += 1
+                if os.path.exists(os.path.join(d, "status.json")):
+                    cfg = io.read_json(os.path.join(d, "config.json"))  # started: keep its input
+                else:
+                    if ref_cfg is None:
+                        raise SystemExit(f"{mid} N {n}: no Stage-2 pilot to copy the protocol from")
+                    # the pilot's input verbatim; only id, seed and initial state differ
+                    cfg = json.loads(json.dumps(ref_cfg))
+                    cfg["id"] = rid
+                    cfg["seed"] = io.seed_of(rid)
+                    cfg["init"] = {"from": "state", "path": "", "keep_velocities": False}
+                    cfg["stages"][-1]["time"] = t1
+                    os.makedirs(d, exist_ok=True)
+                    if k > 1:
+                        with open(os.path.join(d, "initial_state.json"), "w") as fh:
+                            json.dump(pilot2.tile_state(io.read_json(srcs[rep]), k), fh)
+                        cfg["init"]["path"] = "initial_state.json"
+                    else:
+                        cfg["init"]["path"] = os.path.relpath(srcs[rep], d)
+                    wf.write_run(d, cfg, provenance={
+                        "stage": STAGE, "campaign": a.campaign, "purpose": purpose, "initial_state": srcs[rep],
+                        "tiling": k, "protocol_from": pilots[0][1], "plan": os.path.relpath(gp, io.REPO)})
+            tasks.append({"kind": "md", "dir": d, "input": "config.json", "hours": _hours(cfg, d, sps)})
+        lines.append(f"  {mid} N {n} ({purpose}): {len(pilots)} pilots continued + {n_new} new replicas, "
+                     f"production {t1:g}")
+    print("\n".join(lines), file=sys.stderr)
+    total = sum(t["hours"] for t in tasks)
+    if a.dry_run:
+        print(f"dry run: {len(tasks)} runs, {total:.0f} core-hours in phase 1 (nothing written)", file=sys.stderr)
+        return 0
+    p = wf.write_tasks(STAGE, a.campaign, tasks)
+    sb = wf.render_sbatch(p, "stage3.py", cores_per_element=a.cores, partition=a.partition, account=a.account,
+                          mem=a.mem_per_cpu)
+    print(f"{len(tasks)} runs ({total:.0f} core-hours) -> {p}", file=sys.stderr)
+    print(sb)
+    return 0
+
+
+def summary2_t(summary2, mid, n):
+    e = next((x for x in summary2["states"] if x["model"] == mid and x["N"] == n), None)
+    return e["duration_total"] / e["replicas"] if e else 0.0
+
+
+# ---------------------------------------------------------------- analysis
+
+def equilibrium_mc(mid, rho):
+    r = next((x for x in _s2().equilibrium_reference().get(mid, []) if abs(x["rho"] - rho) < 1e-12), None)
+    return r
+
+
+def replica_values(d, db):
+    """Everything the Stage-3 estimators need from one replica."""
+    s2 = _s2()
+    r = s2.analyse_run(d, db)
+    res = io.read_json(os.path.join(d, "results.json"))
+    T = r["thermo"]["T"]["mean"]
+    curves = {}
+    for q, fn in (("eta", lambda: tr.shear_acf(res, "mol")), ("lambda", lambda: tr.heat_acf(res, "J"))):
+        lags, c = fn()
+        # the NVE Green-Kubo formula at the replica temperature (Stage 2 used the target)
+        c = np.asarray(c, float) * (res["temperature_target"] / T) ** plan3.GK_T_POWER[q]
+        curves[q] = (np.asarray(lags, float), c)
+    return {"dir": d, "model": r["model"], "N": r["N"], "T": T, "K": r["K_md"], "f": r["f_units_md"],
+            "D": r["D_self"], "kin": r["kinetics"], "t": res["production_time"],
+            "sps": res["seconds_per_step"], "curves": curves, "state": r["state"]}
+
+
+def gk_window(vals, q):
+    lags = None
+    cs = []
+    for v in vals:
+        l, c = v["curves"][q]
+        if lags is None or len(l) < len(lags):
+            lags = l
+        cs.append(c)
+    n = len(lags)
+    C = np.array([c[:n] for c in cs])
+    w = tr.select_window(lags, C)
+    I = np.array([tr.running_integral(lags, c) for c in C])
+    return lags, I, w
+
+
+def state_raw(vals, crit):
+    """Per-replica values of one state: transport at the common Green-Kubo
+    cut, D, K, composition, lasting-dimer kinetics at the pooled plateau lag."""
+    mid, n = vals[0]["model"], vals[0]["N"]
+    T = np.array([v["T"] for v in vals])
+    out = {"model": mid, "N": n, "replicas": len(vals), "T": T.tolist(),
+           "t_per_replica": float(min(v["t"] for v in vals)), "dirs": [v["dir"] for v in vals],
+           "seconds_per_step": float(np.mean([v["sps"] for v in vals])), "y": {}, "gk": {}}
+    for q in ("eta", "lambda"):
+        lags, I, w = gk_window(vals, q)
+        if w["converged"]:
+            k = int(np.searchsorted(lags, w["t_cut"]))
+            out["y"][q] = I[:, k].tolist()
+            out["gk"][q] = {"t_cut": w["t_cut"], "lags": lags.tolist(), "I": I.tolist()}
+        else:
+            out["y"][q] = [float("nan")] * len(vals)
+            out["gk"][q] = {"t_cut": float("nan"), "reason": w.get("reason")}
+    out["y"]["D"] = [v["D"] if v["D"] is not None else float("nan") for v in vals]
+    out["y"]["K"] = [v["K"] if v["K"] is not None else float("nan") for v in vals]
+    mc = equilibrium_mc(mid, crit["rho"]) or {}
+    out["mc"] = {"K_app": mc.get("K_app"), "K_app_se": mc.get("K_app_se"), "f_units": mc.get("f_units")}
+    out["f"] = [v["f"] if v["f"] is not None else float("nan") for v in vals]
+    pooled = kin.combine([v["kin"] for v in vals])
+    out["pooled_kinetics"] = {k: pooled[k] for k in ("formations", "dissociations", "kf_pooled", "kb_pooled",
+                                                     "kf_pooled_rel", "kb_pooled_rel")}
+    out["pooled_kinetics"]["stable"] = pooled.get("stable")
+    L = (pooled.get("stable") or {}).get("plateau_lag")
+    per = [plan3.replica_kinetics(v["kin"].get("stable"), L) if L is not None else None for v in vals]
+    out["per_kinetics"] = per
+    for q in plan3.KINETICS:
+        out["y"][q] = [p[q] if p else float("nan") for p in per]
+    out["y"]["kf_all"] = [v["kin"].get("kf", float("nan")) for v in vals]
+    rhoM = [v["kin"].get("rho_M") for v in vals if v["kin"].get("rho_M")]
+    out["rho_M"] = float(np.mean(rhoM)) if rhoM else None
+    return out
+
+
+LINEAR = ("D", "eta", "lambda", "K")
+
+
+def family_slopes(raws, crit):
+    """Control-variate coefficients common to the production states of each
+    family: d q / dT (linear quantities), d ln q / dT (rates), and with the
+    composition as second covariate."""
+    out = {}
+    for f in plan3.FAMILIES:
+        rs = [r for r in raws if r["model"].startswith(f"D{f}_") and r["N"] == crit["N_production"]]
+        o = {}
+        for q in list(LINEAR) + list(plan3.KINETICS) + ["kf_all"]:
+            log = q not in LINEAR
+            g = {r["model"]: (r["y"][q], {"T": [t - 1 for t in r["T"]]}) for r in rs}
+            s1, dof1 = plan3.common_slopes(g, ["T"], log=log)
+            o[q] = {"T": s1["T"], "dof": dof1}
+            if q in ("D", "eta", "lambda") and all(r["mc"].get("f_units") for r in rs):
+                g2 = {r["model"]: (r["y"][q], {"T": [t - 1 for t in r["T"]],
+                                               "f": [x - r["mc"]["f_units"] for x in r["f"]]}) for r in rs}
+                s2_, dof2 = plan3.common_slopes(g2, ["T", "f"], log=False)
+                o[q]["with_composition"] = {"T": s2_["T"], "f": s2_["f"], "dof": dof2}
+        out[f] = o
+    return out
+
+
+def state_estimates(raw, slopes, crit, phase=None):
+    """Estimates at T = 1 of one state (primary: temperature control variate
+    with the family coefficient; secondary: temperature and composition)."""
+    fam = int(raw["model"][1])
+    sl = slopes[fam]
+    Tc = [t - 1 for t in raw["T"]]
+    target = crit["precision"][(phase or 2) - 1]
+    e = {"model": raw["model"], "N": raw["N"], "replicas": raw["replicas"], "t_per_replica": raw["t_per_replica"],
+         "T_mean": float(np.mean(raw["T"])), "T_range": [min(raw["T"]), max(raw["T"])], "transport": {}}
+    for q in ("D", "eta", "lambda"):
+        est = plan3.cv_fixed(raw["y"][q], {"T": Tc}, {"T": sl[q]["T"][0]})
+        if q in raw["gk"]:
+            g = raw["gk"][q]
+            est["t_cut"] = g["t_cut"]
+            if g.get("I"):
+                est["tail"] = plan3.slow_tail(g["lags"], g["I"], g["t_cut"], est["value"], raw["t_per_replica"],
+                                              target, crit)
+            else:
+                est["reason"] = g.get("reason")
+                est["value"] = float("nan")
+        wc = sl[q].get("with_composition")
+        if wc and raw["mc"].get("f_units"):
+            fc = [x - raw["mc"]["f_units"] for x in raw["f"]]
+            e2 = plan3.cv_fixed(raw["y"][q], {"T": Tc, "f": fc}, {"T": wc["T"][0], "f": wc["f"][0]})
+            est["composition_adjusted"] = {k: e2[k] for k in ("value", "sem", "dof")}
+            v1 = est["sem"] ** 2
+            est["slow_fraction"] = (float(min(max(1 - e2["sem"] ** 2 / v1, 0.0), 1.0))
+                                    if plan3._fin(v1) and v1 > 0 and plan3._fin(e2["sem"]) else 0.0)
+        e["transport"][q] = est
+    K = plan3.cv_fixed(raw["y"]["K"], {"T": Tc}, {"T": sl["K"]["T"][0]})
+    if plan3._fin(K.get("value")) and K["value"]:
+        K["log_se"] = K["sem"] / K["value"]
+    e["K"] = K
+    e["mc"] = raw["mc"]
+    e["kinetics"] = plan3.kinetics_estimates(raw["per_kinetics"], raw["T"], raw["pooled_kinetics"],
+                                             {q: sl[q]["T"][0] for q in plan3.KINETICS}, raw.get("rho_M"))
+    e["kinetics"]["kf_all"] = plan3.cv_fixed(raw["y"]["kf_all"], {"T": Tc}, {"T": sl["kf_all"]["T"][0]}, log=True)
+    tc = e["kinetics"].get("tau_chem")
+    e["tau_chem"] = tc["value"] if tc else None
+    e["seconds_per_step"] = raw["seconds_per_step"]
+    return e
+
+
+def analyse_campaign(db, crit, include_unfinished=False, extra_dirs=None):
+    """Raw values and estimates of every campaign state with all replicas
+    finished (others listed as unfinished)."""
+    by = {}
+    for d in sorted(glob.glob(pdir("*"))):
+        if not os.path.exists(os.path.join(d, "config.json")):
+            continue
+        cfg = io.read_json(os.path.join(d, "config.json"))
+        by.setdefault((cfg["model_id"], cfg["n"]), []).append(d)
+    for key, dirs in (extra_dirs or {}).items():
+        by.setdefault(key, []).extend(dirs)
+    raws, unfinished = [], {}
+    for key, dirs in sorted(by.items()):
+        un = [d for d in dirs if io.status(d).get("state") != "completed"]
+        if un and not include_unfinished:
+            unfinished[key] = un
+            continue
+        dirs = [d for d in dirs if os.path.exists(os.path.join(d, "results.json"))]
+        if not dirs:
+            continue
+        try:
+            raws.append(state_raw([replica_values(d, db) for d in dirs], crit))
+        except Exception as ex:  # reported, never silently dropped
+            unfinished[key] = [f"analysis failed: {ex!r}"]
+    slopes = family_slopes(raws, crit)
+    return raws, slopes, unfinished
+
+
+# ---------------------------------------------------------------- extend
+
+def cmd_extend(a):
+    """One adaptive round of a phase: every finished campaign state whose
+    estimates miss the phase targets (plan3.needs; size states: the size
+    targets) is lengthened on all replicas, within the per-replica budget."""
+    require_plan(a)
+    crit = _criteria()
+    db = io.load_db()
+    raws, slopes, unfinished = analyse_campaign(db, crit)
+    tasks, lines = [], []
+    for key, dirs in sorted(unfinished.items()):
+        for d in dirs:
+            if os.path.isdir(d):
+                cfg = io.read_json(os.path.join(d, "config.json"))
+                tasks.append({"kind": "md", "dir": d, "input": "config.json", "hours": _hours(cfg, d)})
+        lines.append(f"  {key[0]} N {key[1]}: {len(dirs)} unfinished: continue")
+    size_tg = plan3.size_targets(crit)
+    for raw in raws:
+        e = state_estimates(raw, slopes, crit, a.phase)
+        mid, n = e["model"], e["N"]
+        if n == crit["size_test_N"]:
+            reqs = size_needs(e, {q: v[1] for q, v in size_tg.items()}, crit)
+        else:
+            reqs = plan3.needs(e, a.phase, crit)
+            if a.phase == 2 and mid in crit["size_models"]:
+                reqs += size_needs(e, {q: v[0] for q, v in size_tg.items()}, crit)
+        T = e["t_per_replica"]
+        if not reqs:
+            lines.append(f"  {mid} N {n}: phase {a.phase} met (production {T:g})")
+            continue
+        new = plan3.extended_time(T, reqs, crit)
+        per = e["seconds_per_step"] / crit["dt"] / 3600
+        cap = crit["max_core_hours_per_replica"]
+        if T * per >= cap * (1 - 1e-9):
+            lines.append(f"  {mid} N {n}: BUDGET SPENT ({T * per:.0f} core-h per replica): "
+                         + "; ".join(r for r, _ in reqs))
+            continue
+        limited = new * per > cap
+        if limited:
+            new = math.floor(cap / per / 100.0) * 100.0
+        reasons = [r for r, _ in reqs] + (["budget-limited"] if limited else [])
+        for d in raw["dirs"]:
+            cfg = io.read_json(os.path.join(d, "config.json"))
+            if not a.dry_run:
+                _set_production(d, cfg, new, a.campaign, reasons)
+            tasks.append({"kind": "md", "dir": d, "input": "config.json", "hours": (new - T) * per})
+        lines.append(f"  {mid} N {n}: production {T:g} -> {new:g} ({'; '.join(reasons)})")
+    print("\n".join(lines), file=sys.stderr)
+    if not tasks:
+        print(f"{a.campaign}: nothing to run (phase {a.phase} met or budget spent)", file=sys.stderr)
+        return 1
+    total = sum(t["hours"] for t in tasks)
+    if a.dry_run:
+        print(f"dry run: {len(tasks)} tasks, {total:.0f} core-hours", file=sys.stderr)
+        return 0
+    p = wf.write_tasks(STAGE, a.campaign, tasks)
+    sb = wf.render_sbatch(p, "stage3.py", cores_per_element=a.cores, partition=a.partition, account=a.account,
+                          mem=a.mem_per_cpu)
+    print(f"{len(tasks)} MD tasks ({total:.0f} core-hours) -> {p}", file=sys.stderr)
+    print(sb)
+    return 0
+
+
+def size_needs(e, targets, crit):
+    """Requirements of the size comparison: relative SE of each size
+    quantity at most its share of the pair error."""
+    T = e["t_per_replica"]
+    tmax = crit["extension"]["max_factor"] * T
+    out = []
+    vals = dict(e["transport"])
+    vals.update({q: e["kinetics"].get(q) for q in list(plan3.KINETICS) + ["kf_all"]})
+    for q, tg in targets.items():
+        r = plan3.rel(vals.get(q))
+        if plan3._fin(r) and r > tg:
+            if q in ("eta", "lambda"):
+                t = plan3.time_for(r, tg, T, e.get("tau_chem") or float("nan"),
+                                   (vals[q] or {}).get("slow_fraction"), tmax)
+            else:
+                t = T * (r / tg) ** 2
+            out.append((f"size comparison, {q}: relative error {r:.4f} > {tg:.4f}", t))
+    return [(r, t) for r, t in out if t is None or t > T * (1 + 1e-9)]
+
+
+def cmd_rerun(a):
+    rr, nr, ff, nf, _ = wf.resubmit_list(sdir("tasks", a.campaign + ".tsv"))
+    if nf:
+        print(f"{nf} failed runs listed in {ff}: inspect before rerunning", file=sys.stderr)
+    if not nr:
+        return 1
+    print(f"{nr} {a.campaign} runs to rerun", file=sys.stderr)
+    print(wf.render_sbatch(rr, "stage3.py", cores_per_element=a.cores, partition=a.partition, account=a.account,
+                           mem=a.mem_per_cpu))
+    return 0
+
+
+# ---------------------------------------------------------------- collect: the scientific analyses
+
+def theory3(e, db, ref):
+    """Dilute-gas predictions: Chapman-Enskog (exact scattering, truncated LJ)
+    for eta, D and translational lambda, Eucken rotational lambda, the
+    Butler-Brokaw reactive lambda at the MC composition; plus the project's
+    own analytical predictions if models/analytical_predictions.json exists."""
+    m = io.model(db, e["model"])
+    kf = (e["kinetics"].get("kf_stable") or {}).get("value")
+    t = theory.reactive_transport_theory(m, CRIT_RHO(), {"kf": kf} if plan3._fin(kf) else None)
+    out = {"D": ref["nD_2"] / CRIT_RHO(), "eta": ref["eta_2"],
+           "lambda_trans": ref["lambda_2"], "lambda_rot": ref["nD_2"] * 1.0,
+           "lambda_reactive": t["lambda_reactive_equilibrium"], "tau_UV": t["tau_UV"],
+           "source": "Chapman-Enskog 2nd approx., truncated-shifted LJ by exact scattering (models/lj_reference.json) "
+                     "+ Eucken rotational term + Butler-Brokaw (baseline; the project's own derivations were not "
+                     "supplied)"}
+    out["lambda"] = out["lambda_trans"] + out["lambda_rot"] + out["lambda_reactive"]
+    if os.path.exists(PREDICTIONS):
+        p = io.read_json(PREDICTIONS)
+        own = (p.get("models") or {}).get(e["model"])
+        if own:
+            out["project"] = {"source": p.get("source"), **own}
+    return out
+
+
+def CRIT_RHO():
+    return plan3.CRITERIA3["rho"]
+
+
+def influences(ests, slopes, crit):
+    """Well depth, equilibrium composition and chemical timescale, separately.
+    composition: the within-state coefficient d q / d f_units (replicas of one
+    Hamiltonian differ only in their composition history) times the MC
+    composition, as a share of q; well depth: family means against D2 and the
+    part the composition coefficient predicts; chemical timescale: within a
+    family (K fixed), the slope d ln q / d ln tau_chem."""
+    out = {"composition": {}, "well_depth": {}, "chemical_timescale": {}}
+    prod = [e for e in ests if e["N"] == crit["N_production"]]
+    fam_mean = {}
+    for f in plan3.FAMILIES:
+        es = [e for e in prod if e["model"].startswith(f"D{f}_")]
+        for q in ("D", "eta", "lambda"):
+            wc = slopes[f][q].get("with_composition")
+            fu = np.mean([e["mc"]["f_units"] for e in es if e["mc"].get("f_units")]) if es else float("nan")
+            ys = [e["transport"][q] for e in es if plan3._fin(e["transport"][q].get("value"))]
+            if ys:
+                w = np.array([1 / y["sem"] ** 2 for y in ys if plan3._fin(y["sem"]) and y["sem"] > 0])
+                v = np.array([y["value"] for y in ys if plan3._fin(y["sem"]) and y["sem"] > 0])
+                if len(w):
+                    fam_mean[(f, q)] = (float(np.sum(w * v) / w.sum()), float(1 / math.sqrt(w.sum())), fu)
+            if wc and (f, q) in fam_mean:
+                b, bse = wc["f"]
+                mval = fam_mean[(f, q)][0]
+                out["composition"][f"D{f} {q}"] = {"dq_df": b, "dq_df_se": bse, "f_units_mc": fu,
+                                                    "share": b * fu / mval, "share_se": bse * fu / mval}
+            # chemical timescale within the family
+            pts = [(math.log(e["tau_chem"]), e["transport"][q]) for e in es
+                   if e.get("tau_chem") and plan3._fin(e["transport"][q].get("value"))]
+            if len(pts) >= 3:
+                x = np.array([p[0] for p in pts])
+                y = np.array([p[1]["value"] for p in pts])
+                s = np.array([p[1]["sem"] for p in pts])
+                if np.all(s > 0):
+                    W = 1 / s ** 2
+                    xc = x - np.sum(W * x) / W.sum()
+                    sl = float(np.sum(W * xc * y) / np.sum(W * xc * xc))
+                    se = float(1 / math.sqrt(np.sum(W * xc * xc)))
+                    ym = float(np.sum(W * y) / W.sum())
+                    out["chemical_timescale"][f"D{f} {q}"] = {"dlnq_dlntau": sl / ym, "se": se / abs(ym),
+                                                              "tau_range": [float(math.exp(x.min())),
+                                                                            float(math.exp(x.max()))]}
+    for f in (3, 4):
+        for q in ("D", "eta", "lambda"):
+            if (f, q) in fam_mean and (2, q) in fam_mean:
+                a_, b_ = fam_mean[(f, q)], fam_mean[(2, q)]
+                d = a_[0] / b_[0] - 1
+                se = (1 + d) * math.hypot(a_[1] / a_[0], b_[1] / b_[0])
+                wc = slopes[f][q].get("with_composition")
+                pred = wc["f"][0] * (a_[2] - b_[2]) / b_[0] if wc else float("nan")
+                out["well_depth"][f"D{f} vs D2 {q}"] = {"rel_diff": d, "se": se,
+                                                        "composition_predicted": pred,
+                                                        "beyond_composition": d - pred if plan3._fin(pred) else None}
+    return out
+
+
+def collect_document(db, crit):
+    raws, slopes, unfinished = analyse_campaign(db, crit)
+    # the intermediate sizes: Stage-2 pilots (not extended), for the size trend
+    s2_dirs = {}
+    for mid in crit["size_models"]:
+        for n in crit["size_trend_N"]:
+            ds = sorted(glob.glob(os.path.join(wf.ROOT, "stage2", "pilot",
+                                               f"{mid}_rho{wf.fmt(crit['rho'])}_N{n}_dt{wf.fmt(crit['dt'])}_nve_r*")))
+            ds = [d for d in ds if os.path.exists(os.path.join(d, "results.json"))]
+            if ds:
+                s2_dirs[(mid, n)] = ds
+    trend_raws = []
+    for (mid, n), ds in s2_dirs.items():
+        try:
+            trend_raws.append(state_raw([replica_values(d, db) for d in ds], crit))
+        except Exception as ex:
+            unfinished[(mid, n)] = [f"analysis failed: {ex!r}"]
+    ests = [state_estimates(r, slopes, crit) for r in raws]
+    trend = [state_estimates(r, slopes, crit) for r in trend_raws]
+    E = {(e["model"], e["N"]): e for e in ests}
+    ref = io.read_json(LJREF)["rows"][0]
+    for e in ests:
+        e["theory"] = theory3(e, db, ref)
+    comp = plan3.composition_tests({f"{e['model']} N{e['N']}": {"K": e["K"], "K_mc": e["mc"]["K_app"],
+                                                                "K_mc_se": e["mc"]["K_app_se"] or 0.0}
+                                    for e in ests if e["mc"].get("K_app")}, crit)
+    size = {}
+    for mid in crit["size_models"]:
+        a_, b_ = E.get((mid, crit["N_production"])), E.get((mid, crit["size_test_N"]))
+        if not a_ or not b_:
+            size[mid] = {"status": "missing"}
+            continue
+        tests = {}
+        for q in plan3.SIZE_QUANTITIES:
+            va = a_["transport"].get(q) or a_["kinetics"].get(q) or (a_["K"] if q == "K" else None)
+            vb = b_["transport"].get(q) or b_["kinetics"].get(q) or (b_["K"] if q == "K" else None)
+            tests[q] = plan3.size_test(va, vb, crit["size_margin"][q])
+        tr_pts = {}
+        for q in ("D", "eta", "lambda"):
+            pts = [(n, E[(mid, n)]["transport"][q]) for n in (crit["N_production"], crit["size_test_N"])]
+            pts += [(t["N"], t["transport"][q]) for t in trend if t["model"] == mid]
+            tr_pts[q] = plan3.size_trend(sorted(pts, key=lambda x: x[0]))
+        size[mid] = {"tests": tests, "decision": plan3.size_decision(tests, crit), "trend": tr_pts}
+    barrier = {}
+    for f in plan3.FAMILIES:
+        for q in ("D", "eta", "lambda"):
+            pts = [(float(e["model"].split("dW")[1]), e["transport"][q]) for e in ests
+                   if e["model"].startswith(f"D{f}_") and e["N"] == crit["N_production"]]
+            barrier[f"D{f} {q}"] = plan3.barrier_test(pts, crit["barrier_margin"])
+    return {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "git_commit": wf.git_commit(), "criteria": crit,
+            "states": ests, "size_trend_states": trend, "slopes": {f"D{k}": v for k, v in slopes.items()},
+            "composition": comp, "size": size, "barrier": barrier, "influences": influences(ests, slopes, crit),
+            "unfinished": {f"{k[0]} N{k[1]}": v for k, v in unfinished.items()},
+            "bulk_viscosity": "not a production observable; desk assessment in results/stage3/plan.md"}
+
+
+def cmd_collect_production(a):
+    crit = _criteria()
+    db = io.load_db()
+    doc = collect_document(db, crit)
+    from patchy.plan_text import report_markdown
+    os.makedirs(sdir(), exist_ok=True)
+    with open(sdir("summary.json"), "w") as f:
+        json.dump(doc, f, indent=1, default=float)
+    with open(sdir("report.md"), "w") as f:
+        f.write(report_markdown(doc))
+    print(f"{len(doc['states'])} states ({len(doc['unfinished'])} unfinished) -> {sdir('summary.json')}, report.md")
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -431,21 +1114,55 @@ def main(argv=None):
     p.add_argument("--react-time", type=float, default=5000.0)
     p.add_argument("--react-eq", type=float, default=500.0)
     p.add_argument("--campaign", default="validation")
-    p = sub.add_parser("prepare-production", parents=[common])
-    p.add_argument("--mc-replicas", type=int, default=4)
-    p.add_argument("--allow-unreviewed", action="store_true")
-    p.add_argument("--campaign", default="production")
+    p = sub.add_parser("plan", help="scope-A plan and budget from the Stage-2 pilots")
+    p.add_argument("--summary", default=None, help="Stage-2 summary (default: results/stage2/summary.json)")
+    p.add_argument("--write", action="store_true", help="write results/stage3/plan.md and plan.json")
+    p.add_argument("--write-gate", action="store_true", help="also write gates/stage3_plan.json (approved: false)")
+    p.add_argument("--force", action="store_true")
+    p = sub.add_parser("prepare", parents=[common], help="phase 1: continue the pilots, add replicas")
+    p.add_argument("--campaign", default="p1")
+    p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--allow-unapproved", action="store_true", help="local tests only")
+    p = sub.add_parser("extend", parents=[common], help="one adaptive extension round of a phase")
+    p.add_argument("--phase", type=int, choices=[1, 2], required=True)
+    p.add_argument("--campaign", required=True)
+    p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--allow-unapproved", action="store_true", help="local tests only")
+    p = sub.add_parser("rerun", parents=[common])
+    p.add_argument("campaign")
     p = sub.add_parser("status", parents=[common])
     p.add_argument("--resubmit", action="store_true")
     p = sub.add_parser("run-local")
     p.add_argument("campaign")
     p.add_argument("--jobs", type=int, default=None)
-    p = sub.add_parser("collect")
-    p.add_argument("--group", default="production", choices=["validation", "production"])
+    p = sub.add_parser("collect", help="production analyses -> stage3/summary.json, report.md")
+    p = sub.add_parser("collect-validation", help="the transport benchmarks (group validation)")
+    p.add_argument("--group", default="validation", choices=["validation"])
+    for q in sub.choices.values():
+        q.add_argument("--criteria", default=None, help=argparse.SUPPRESS)
+        q.add_argument("--plan", default=None, help=argparse.SUPPRESS)
+        q.add_argument("--results", default=None, help=argparse.SUPPRESS)
+        if "--summary" not in q._option_string_actions:
+            q.add_argument("--summary", default=None, help=argparse.SUPPRESS)
+        if "--allow-unapproved" not in q._option_string_actions:
+            q.add_argument("--allow-unapproved", action="store_true", help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
-    return {"reference": cmd_reference, "prepare-validation": cmd_prepare_validation,
-            "prepare-production": cmd_prepare_production, "status": cmd_status, "run-local": cmd_run_local,
-            "collect": cmd_collect}[a.cmd](a)
+    _OVERRIDE.clear()
+    if a.criteria or a.plan or a.results:
+        if a.cmd in ("prepare", "extend") and not getattr(a, "allow_unapproved", False):
+            raise SystemExit("--criteria/--plan are for local tests and need --allow-unapproved")
+        if a.criteria:
+            _OVERRIDE["criteria"] = io.read_json(a.criteria)
+        if a.plan:
+            _OVERRIDE["plan"] = a.plan
+        if a.results:
+            _OVERRIDE["results"] = a.results
+    if a.summary:
+        _OVERRIDE["summary"] = a.summary
+    return {"reference": cmd_reference, "prepare-validation": cmd_prepare_validation, "plan": cmd_plan,
+            "prepare": cmd_prepare, "extend": cmd_extend, "rerun": cmd_rerun, "status": cmd_status,
+            "run-local": cmd_run_local, "collect": cmd_collect_production,
+            "collect-validation": cmd_collect}[a.cmd](a)
 
 
 if __name__ == "__main__":

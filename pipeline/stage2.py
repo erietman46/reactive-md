@@ -58,7 +58,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 from patchy import io, workflow as wf, kinetics as kin, equilibrium as eq, transport as tr, figures  # noqa: E402
-from patchy import pilot2  # noqa: E402
+from patchy import pilot2, gate1  # noqa: E402
 from patchy.stats import replica_ci  # noqa: E402
 
 STAGE = "stage2"
@@ -688,14 +688,12 @@ def production_plan(e, crit, dt):
             "core_hours_per_replica": hours, "replicas": crit["replicas"], "core_hours": hours * crit["replicas"]}
 
 
-def cmd_gate(a):
-    summary = io.read_json(sdir("summary.json"))
-    g1 = io.read_json(GATE1) if os.path.exists(GATE1) else None
-    crit = dict(CRITERIA)
-    dt = a.dt or (g1["dt"] if g1 else None)
+def gate_evaluation(summary, dt, crit=None):
+    """The Stage-2 gate (criteria CRITERIA, unchanged since 2026-12-21) of a
+    collected summary: (production matrix, unresolved states with reasons)."""
+    crit = dict(crit or CRITERIA)
     matrix, unresolved = [], []
     n_ref = summary.get("n_ref", 1000)
-    size_states = [e for e in summary["states"] if e["N"] != n_ref]
     for e in summary["states"]:
         if e["N"] != n_ref:
             continue  # the size series establishes the production N; it is not a production state
@@ -744,6 +742,16 @@ def cmd_gate(a):
             entry["warnings"] = [f"energy drift would change T by {100 * plan['temperature_drift_fraction']:.2f} % "
                                  "over the production: segment it or reduce dt"]
         matrix.append(entry)
+    return matrix, unresolved
+
+
+def cmd_gate(a):
+    summary = io.read_json(sdir("summary.json"))
+    g1 = io.read_json(GATE1) if os.path.exists(GATE1) else None
+    crit = dict(CRITERIA)
+    dt = a.dt or (g1["dt"] if g1 else None)
+    size_states = [e for e in summary["states"] if e["N"] != summary.get("n_ref", 1000)]
+    matrix, unresolved = gate_evaluation(summary, dt, crit)
     g = {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "git_commit": wf.git_commit(), "criteria": crit, "dt": dt,
          "density_policy": (g1 or {}).get("density_policy"), "production_density": (g1 or {}).get("production_density"),
          "size_margin": pilot2.SIZE_MARGIN, "size_series": summary.get("size", {}),
@@ -757,11 +765,239 @@ def cmd_gate(a):
     for e in unresolved:
         print(f"  UNRESOLVED {e['model']} rho {e['rho']} N {e['N']}: {'; '.join(e['reasons'])}")
     if a.write:
+        if os.path.exists(GATE2) and io.read_json(GATE2).get("status") == "closed-unresolved":
+            raise SystemExit(f"{GATE2}: Stage 2 is closed (unresolved) and its record is kept; not overwritten")
         with open(GATE2, "w") as f:
             json.dump(g, f, indent=1, default=float)
         print(f"-> {GATE2}")
     return 0
 
+
+
+# ------------------------------------------------------------------ closure (2026-12-28)
+
+RESULTS2 = os.path.join(HERE, "results", "stage2")
+CLOSURE_DECISION = (
+    "Stage 2 is closed as UNRESOLVED under its original criteria (in particular run/tau_chem >= 20 per pilot "
+    "replica), not as passed. The original gate and its evaluation are kept unchanged. The project lead "
+    "decided on 2026-12-28 to proceed with Stage 3, scope A (D, eta, lambda and the reaction kinetics of all "
+    "12 models at rho* = 0.005, T* = 1, dt* = 5e-5, potentials unchanged; no bulk-viscosity production), "
+    "with the open Stage-2 questions answered inside the Stage-3 production validation.")
+
+
+def closure_record(summary, g1=None):
+    """The closure of Stage 2: the original criteria and gate evaluation
+    (recomputed, unchanged), every unresolved finding with its numbers, the
+    cost of meeting the 20-tau_chem criterion with separate pilots, and the
+    post-hoc temperature analysis of the MD composition (not a gate change)."""
+    from patchy import plan3
+    dt = (g1 or {}).get("dt") or 5e-5
+    matrix, unresolved = gate_evaluation(summary, dt)
+    n_ref = summary.get("n_ref", 1000)
+    prod = [e for e in summary["states"] if e["N"] == n_ref]
+    cost = []
+    for e in prod:
+        tc = chem_time(e)
+        t_now = e["duration_total"] / e["replicas"]
+        per = e["seconds_per_step"] / e["dt"] / 3600  # core-hours per unit of time, one replica
+        t20 = CRITERIA["min_tau"] * tc
+        t50 = CRITERIA["prod_tau"] * tc
+        cost.append({"model": e["model"], "tau_chem": tc, "t_per_replica": t_now, "run_over_tau": t_now / tc,
+                     "t_20tau": t20, "extra_core_hours_4_pilots": max(t20 - t_now, 0.0) * per * e["replicas"],
+                     "wall_days_per_pilot": t20 * per / 24,
+                     "core_hours_production_50tau_5_replicas": t50 * per * CRITERIA["replicas"]})
+    # post-hoc: the MD composition with the replica temperature as control
+    # variate (coefficient common to all runs; unbiased for any coefficient)
+    ref = equilibrium_reference()
+    by = {}
+    for r in summary["runs"]:
+        if r.get("tag") == "nve" and r.get("K_md"):
+            by.setdefault((r["model"], r["N"]), []).append(r)
+    groups = {k: ([r["K_md"] for r in rs], {"T": [r["thermo"]["T"]["mean"] - 1.0 for r in rs]})
+              for k, rs in by.items()}
+    sl, sl_dof = plan3.common_slopes(groups, ["T"], log=True)
+    fam_sl = {f: plan3.common_slopes({k: v for k, v in groups.items() if k[0].startswith(f"D{f}_")}, ["T"],
+                                     log=True)[0]["T"] for f in plan3.FAMILIES}
+    temp, pv = [], {}
+    for (mid, n), rs in sorted(by.items()):
+        row = next((x for x in ref.get(mid, []) if abs(x["rho"] - rs[0]["rho"]) < 1e-12), None)
+        if not row:
+            continue
+        T = [r["thermo"]["T"]["mean"] for r in rs]
+        mse = row["K_app_se"] / row["K_app"]
+        res = {}
+        for tag, b in (("raw", 0.0), ("T_adjusted", sl["T"][0])):
+            est = plan3.cv_fixed([r["K_md"] for r in rs], {"T": [t - 1 for t in T]}, {"T": b}, log=True)
+            lr = math.log(est["value"] / row["K_app"])
+            lse = math.hypot(est["log_se"], mse)
+            iv = gate1.interval(math.expm1(lr), math.exp(lr) * lse, est["dof"])
+            iv["p"] = plan3.p_two_sided(lr / lse, est["dof"])
+            iv["different"] = bool(iv["ci95"][0] > 0 or iv["ci95"][1] < 0)
+            iv["within_5pct"] = gate1.equivalent(iv, 0.05)
+            res[tag] = iv
+        pv[(mid, n)] = res["raw"]["p"]
+        temp.append({"model": mid, "N": n, "replicas": len(rs), "T_min": min(T), "T_max": max(T), **res})
+    holm = plan3.holm(pv, 0.05)
+    for t in temp:
+        t["raw"]["different_holm"] = holm[(t["model"], t["N"])]
+    db = io.load_db()
+    slopes = {}
+    for mid in {t["model"] for t in temp}:
+        th = io.model(db, mid).get("thermo", {})
+        slopes[mid] = th.get("dlnK_dT")
+    vis = [e for e in summary["states"]]
+    bulk_rel = [e["transport"]["eta_bulk"]["sem"] / e["transport"]["eta_bulk"]["value"] for e in vis
+                if (e["transport"].get("eta_bulk") or {}).get("value")]
+    T_all = [r["thermo"]["T"]["mean"] for r in summary["runs"] if r.get("tag") == "nve"]
+    findings = [
+        {"id": "run_over_tau_chem", "status": "unresolved",
+         "text": f"run/tau_chem per pilot replica {min(c['run_over_tau'] for c in cost):.1f}-"
+                 f"{max(c['run_over_tau'] for c in cost):.1f} < {CRITERIA['min_tau']} for all {len(cost)} states"},
+        {"id": "tau_chem_vs_estimate", "status": "finding",
+         "text": "measured tau_chem (lasting-dimer rates) is "
+                 f"{min(e['tau_chem_measured'] / e['tau_chem_estimate'] for e in prod):.0f}-"
+                 f"{max(e['tau_chem_measured'] / e['tau_chem_estimate'] for e in prod):.0f} times the database "
+                 "estimate (all committed bonds): most bonds are collision complexes that redissociate; a bond "
+                 f"lasts with probability {min(e['stabilised_fraction'] for e in prod):.3f}-"
+                 f"{max(e['stabilised_fraction'] for e in prod):.3f}"},
+        {"id": "size", "status": "unresolved",
+         "text": "size requirement not established for any family (size pilots N = 2000, 4096, 8000 not resolved; "
+                 "comparison inconclusive)"},
+        {"id": "md_vs_mc_composition", "status": "unresolved",
+         "text": "MD vs Stage-1 MC composition: " + "; ".join(
+             f"{e['model']} N {e['N']}: {e['md_vs_mc']['rel_diff']:+.3f} [{e['md_vs_mc']['ci95'][0]:+.3f}, "
+             f"{e['md_vs_mc']['ci95'][1]:+.3f}] ({e['md_vs_mc']['verdict']})"
+             for e in summary["states"] if (e.get("md_vs_mc") or {}).get("verdict") == "different")
+                 + f"; the other {sum(1 for e in summary['states'] if e.get('md_vs_mc') and e['md_vs_mc']['verdict'] != 'different')} "
+                   "states not shown within 5 %"},
+        {"id": "replica_temperature", "status": "finding (post hoc); D3_dW7 still unresolved",
+         "text": f"the NVE replicas run at their own temperatures, {min(T_all):.3f}-{max(T_all):.3f} (canonical "
+                 "energy fluctuation of the starting states plus the composition-energy coupling), and the "
+                 "composition, rates and transport follow them. With the replica temperature as control variate "
+                 f"(common coefficient dlnK/dT = {sl['T'][0]:+.2f} +- {sl['T'][1]:.2f} over all runs, {sl_dof} dof; "
+                 "the database values -7.6 to -9.7 are larger because the composition lags the replica "
+                 "temperature in runs of a few tau_chem) the D3_dW7 difference becomes "
+                 + "; ".join(f"{t['T_adjusted']['est']:+.3f} [{t['T_adjusted']['ci95'][0]:+.3f}, "
+                             f"{t['T_adjusted']['ci95'][1]:+.3f}]" for t in temp
+                             if t["model"] == "D3_dW7" and t["N"] == n_ref)
+                 + ": no longer significant, but not shown within 5 % either, so NOT resolved. Over the "
+                 f"{len(temp)} states one raw difference significant at 5 % is about what chance gives "
+                 f"({0.05 * len(temp):.1f} expected); with a Holm correction none is "
+                 f"({sum(t['raw']['different_holm'] for t in temp)} significant). This is an analysis of the "
+                 "existing data, not a change of the Stage-2 gate; Stage 3 tests the composition with 8 "
+                 "replicas, the predefined control variate and Holm's correction"},
+        {"id": "gk_temperature", "status": "finding",
+         "text": "the Green-Kubo prefactors used the target temperature 1, not the replica temperature "
+                 "(1/T for eta, 1/T^2 for lambda): second order in the replica mean (mean T ~ 1), but it adds "
+                 "replica scatter (up to ~6 % for lambda at T = 1.03); Stage 3 uses the replica temperature"},
+        {"id": "bulk_viscosity", "status": "unresolved (preliminary values kept)",
+         "text": f"bulk viscosity relative errors {min(bulk_rel):.2f}-{max(bulk_rel):.2f}; the plateau cuts are "
+                 "mostly shorter than the chemical relaxation time, so the slow chemical part is only partly "
+                 "contained; the values are preliminary and kept in results/stage2/summary.json"},
+        {"id": "bulk_correlation_time_D4", "status": "not understood",
+         "text": "the bulk-stress correlation time (integral to the first zero / C(0)) is 0.007-0.011 for the D4 "
+                 "models against 10-830 for D2/D3; plausibly C(0) is dominated by fast vibrations of the "
+                 "deep-well bonds (the shear time also falls from ~12 (D2) to ~3.8 (D4)); not tested"},
+        {"id": "lag_grid", "status": "corrected (2026-12-26, after the data)",
+         "text": "stable-bond lag grid in collision times (see 'Changes of the Stage-2 methodology')"},
+    ]
+    return {"status": "closed-unresolved", "closed": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "git_commit": wf.git_commit(), "decision": CLOSURE_DECISION,
+            "criteria": dict(CRITERIA), "size_margin": pilot2.SIZE_MARGIN, "dt": dt,
+            "summary": os.path.relpath(os.path.join(RESULTS2, "summary.json"), io.REPO),
+            "summary_time": summary.get("time"), "summary_git_commit": summary.get("git_commit"),
+            "gate_evaluation": {"production_states": len(matrix), "unresolved": unresolved},
+            "findings": findings, "cost_of_20_tau_pilots": cost,
+            "cost_totals": {"extra_core_hours_4_pilots": sum(c["extra_core_hours_4_pilots"] for c in cost),
+                            "core_hours_production_50tau_5_replicas":
+                                sum(c["core_hours_production_50tau_5_replicas"] for c in cost)},
+            "temperature_analysis": temp, "dlnK_dT_database": slopes,
+            "dlnK_dT_common": {"all": sl["T"], "dof": sl_dof, "families": {f"D{f}": v for f, v in fam_sl.items()}},
+            "stage3": {"scope": "A", "plan": "pipeline/gates/stage3_plan.json"}}
+
+
+def write_closure(g):
+    c = g["cost_totals"]
+    L = ["# Stage 2 closure", "",
+         f"Closed {g['closed'][:10]} (commit `{g['git_commit']}`), from the Stage-2 summary of "
+         f"{g['summary_time']} (commit `{g['summary_git_commit']}`). The record is `pipeline/gates/stage2.json`; "
+         "report.md, summary.json and gate_evaluation.txt in this directory are unchanged.", "",
+         "## Decision", "", g["decision"], "",
+         "## The original gate, unchanged", "",
+         "Criteria (2026-12-21): " + ", ".join(f"{k} = {v}" for k, v in g["criteria"].items())
+         + f"; size margin +-{g['size_margin']:.0%}.", "",
+         f"Evaluation: **{g['gate_evaluation']['production_states']} production states, "
+         f"{len(g['gate_evaluation']['unresolved'])} unresolved**.", "",
+         "| model | N | reasons |", "|---|---|---|"]
+    for e in g["gate_evaluation"]["unresolved"]:
+        L.append(f"| {e['model']} | {e['N']} | {'; '.join(e['reasons'])} |")
+    L += ["", "## Unresolved findings and other findings", ""]
+    for f in g["findings"]:
+        L.append(f"* **{f['id']}** ({f['status']}): {f['text']}.")
+    L += ["", "## Why meeting 20 tau_chem with separate pilots is inefficient", "",
+          "The 20-relaxation-time requirement was meant to let each pilot's composition relax, so that its "
+          "time averages are unbiased and its errors estimable from the run itself. Two facts make separate "
+          "pilots of that length a poor use of the computer:", "",
+          "1. **It is not needed for unbiased estimates.** Every pilot starts from its own Stage-1 MC state, an "
+          "equilibrium sample of the same Hamiltonian at T = 1 with the composition included (Stage 1 validated "
+          "it). The replica ensemble is canonical from the start and stays so under NVE, so replica means are "
+          "unbiased at any run length, and the scatter of independent replicas contains the slow chemical "
+          "fluctuations. What a long run buys is precision, and precision is bought as cheaply by more "
+          "replicas and by control variates (the replica temperature, whose canonical mean is exactly 1).",
+          "2. **It costs as much as the production itself.** The chemical relaxation time is 12-28 times the "
+          "database estimate. Reaching 20 tau_chem in the 4 existing pilots of each state would cost "
+          f"**{c['extra_core_hours_4_pilots']:,.0f} core-hours** more, and the slowest pilot would need "
+          f"{max(x['wall_days_per_pilot'] for x in g['cost_of_20_tau_pilots']):.0f} days of wall time; the "
+          "original production plan (50 tau_chem x 5 replicas) would then add "
+          f"**{c['core_hours_production_50tau_5_replicas']:,.0f} core-hours**. The pilots would have become the "
+          "production runs, paid for twice.", "",
+          "| model | tau_chem | run per replica | run/tau_chem | 20 tau_chem | extra core-h (4 pilots) | "
+          "wall days per pilot | production 50 tau x 5 (core-h) |", "|---|---|---|---|---|---|---|---|"]
+    for x in g["cost_of_20_tau_pilots"]:
+        L.append(f"| {x['model']} | {x['tau_chem']:,.0f} | {x['t_per_replica']:,.0f} | {x['run_over_tau']:.1f} | "
+                 f"{x['t_20tau']:,.0f} | {x['extra_core_hours_4_pilots']:,.0f} | {x['wall_days_per_pilot']:.0f} | "
+                 f"{x['core_hours_production_50tau_5_replicas']:,.0f} |")
+    L += ["", "Stage 3 continues these pilots instead of discarding them (plan: `pipeline/results/stage3/plan.md`).",
+          "", "## Post-hoc analysis: MD composition at the replica temperatures", "",
+          "Not a change of the gate (the evaluation above stands). Each replica's ln K_md is adjusted to T = 1 "
+          "with a coefficient common to all runs, dlnK/dT = "
+          f"{g['dlnK_dT_common']['all'][0]:+.2f} +- {g['dlnK_dT_common']['all'][1]:.2f} "
+          f"({g['dlnK_dT_common']['dof']} dof; families: "
+          + ", ".join(f"{k} {v[0]:+.2f} +- {v[1]:.2f}" for k, v in g["dlnK_dT_common"]["families"].items())
+          + "); ybar - b (Tbar - 1) is unbiased for any b because the canonical mean of the replica temperature "
+          "is 1. MD/MC - 1 with 95 % intervals (dof replicas - 1); p of the raw difference and Holm over all "
+          "states (n.s.: not significant after the correction). The raw column is the replica-mean ratio; the "
+          "gate evaluation above uses its own estimator, hence +0.178 there against +0.176 here for D3_dW7.", "",
+          "| model | N | replicas | T range | MD/MC - 1 raw | p raw | Holm | MD/MC - 1 at T = 1 | within 5 % |",
+          "|---|---|---|---|---|---|---|---|---|"]
+    for t in g["temperature_analysis"]:
+        r, a = t["raw"], t["T_adjusted"]
+        L.append(f"| {t['model']} | {t['N']} | {t['replicas']} | {t['T_min']:.3f}-{t['T_max']:.3f} | "
+                 f"{r['est']:+.3f} [{r['ci95'][0]:+.3f}, {r['ci95'][1]:+.3f}]{' different' if r['different'] else ''} | "
+                 f"{r['p']:.3f} | {'different' if r['different_holm'] else 'n.s.'} | "
+                 f"{a['est']:+.3f} [{a['ci95'][0]:+.3f}, {a['ci95'][1]:+.3f}]{' different' if a['different'] else ''} | "
+                 f"{'yes' if a['within_5pct'] else 'not shown'} |")
+    L.append("")
+    return "\n".join(L)
+
+
+def cmd_close(a):
+    src = a.summary or os.path.join(RESULTS2, "summary.json")
+    summary = io.read_json(src)
+    g1 = io.read_json(GATE1) if os.path.exists(GATE1) else None
+    g = closure_record(summary, g1)
+    text = write_closure(g)
+    print(text if a.print else f"Stage 2 closure: {g['gate_evaluation']['production_states']} production states, "
+          f"{len(g['gate_evaluation']['unresolved'])} unresolved; status {g['status']}")
+    if a.write:
+        if os.path.exists(GATE2) and io.read_json(GATE2).get("status") == "closed-unresolved" and not a.force:
+            raise SystemExit(f"{GATE2} already records the closure (--force rewrites it)")
+        with open(GATE2, "w") as f:
+            json.dump(g, f, indent=1, default=float)
+        with open(os.path.join(RESULTS2, "closure.md"), "w") as f:
+            f.write(text)
+        print(f"-> {GATE2}, {os.path.join(RESULTS2, 'closure.md')}")
+    return 0
 
 METHOD_CHANGES = [
     "## Changes of the Stage-2 methodology", "",
@@ -968,13 +1204,18 @@ def main(argv=None):
     p.add_argument("--n-ref", type=int, default=1000)
     p.add_argument("--completed-only", action="store_true",
                    help="analyse finished runs only (default: every run with a results.json, at its time)")
+    p = sub.add_parser("close", help="close Stage 2 as unresolved (gates/stage2.json, results/stage2/closure.md)")
+    p.add_argument("--summary", default=None, help="Stage-2 summary (default: results/stage2/summary.json)")
+    p.add_argument("--write", action="store_true")
+    p.add_argument("--force", action="store_true")
+    p.add_argument("--print", action="store_true")
     p = sub.add_parser("gate")
     p.add_argument("--write", action="store_true")
     p.add_argument("--dt", type=float, default=None)
     a = ap.parse_args(argv)
     return {"bench": cmd_bench, "estimate": cmd_estimate, "prepare": cmd_prepare, "extend-md": cmd_extend_md,
             "rerun": cmd_rerun, "status": cmd_status, "run-local": cmd_run_local, "collect": cmd_collect,
-            "gate": cmd_gate}[a.cmd](a)
+            "gate": cmd_gate, "close": cmd_close}[a.cmd](a)
 
 
 if __name__ == "__main__":

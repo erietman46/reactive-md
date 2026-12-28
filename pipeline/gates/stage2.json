@@ -1,0 +1,1248 @@
+{
+ "status": "closed-unresolved",
+ "closed": "2026-12-28T18:29:07",
+ "git_commit": "7fde06114cdb04c10a9d2527b1ce0ad590265cc9",
+ "decision": "Stage 2 is closed as UNRESOLVED under its original criteria (in particular run/tau_chem >= 20 per pilot replica), not as passed. The original gate and its evaluation are kept unchanged. The project lead decided on 2026-12-28 to proceed with Stage 3, scope A (D, eta, lambda and the reaction kinetics of all 12 models at rho* = 0.005, T* = 1, dt* = 5e-5, potentials unchanged; no bulk-viscosity production), with the open Stage-2 questions answered inside the Stage-3 production validation.",
+ "criteria": {
+  "min_events": 50,
+  "min_tau": 20,
+  "kin_tol": 0.1,
+  "prod_tau": 50,
+  "target_rel_err": 0.05,
+  "replicas": 5,
+  "max_core_hours_per_replica": 2000
+ },
+ "size_margin": 0.1,
+ "dt": 5e-05,
+ "summary": "pipeline/results/stage2/summary.json",
+ "summary_time": "2026-12-26T14:47:11",
+ "summary_git_commit": "2a1d76e0d574c991697ffbfc5768615515b4e94b",
+ "gate_evaluation": {
+  "production_states": 0,
+  "unresolved": [
+   {
+    "model": "D2_dW6.5",
+    "rho": 0.005,
+    "N": 1000,
+    "D": 2,
+    "dW": 6.5,
+    "class": "marginal",
+    "size": "size requirement not established (inconclusive): extend the size series",
+    "md_vs_mc": "not shown within 5 %",
+    "reasons": [
+     "size requirement not established (inconclusive): extend the size series",
+     "run/tau_chem 19.8 < 20"
+    ]
+   },
+   {
+    "model": "D2_dW7",
+    "rho": 0.005,
+    "N": 1000,
+    "D": 2,
+    "dW": 7,
+    "class": "marginal",
+    "size": "size requirement not established (inconclusive): extend the size series",
+    "md_vs_mc": "not shown within 5 %",
+    "reasons": [
+     "size requirement not established (inconclusive): extend the size series",
+     "run/tau_chem 14.9 < 20"
+    ]
+   },
+   {
+    "model": "D2_dW8",
+    "rho": 0.005,
+    "N": 1000,
+    "D": 2,
+    "dW": 8,
+    "class": "marginal",
+    "size": "size requirement not established (inconclusive): extend the size series",
+    "md_vs_mc": "not shown within 5 %",
+    "reasons": [
+     "size requirement not established (inconclusive): extend the size series",
+     "run/tau_chem 10.1 < 20"
+    ]
+   },
+   {
+    "model": "D2_dW9",
+    "rho": 0.005,
+    "N": 1000,
+    "D": 2,
+    "dW": 9,
+    "class": "marginal",
+    "size": "size requirement not established (inconclusive): extend the size series",
+    "md_vs_mc": "not shown within 5 %",
+    "reasons": [
+     "size requirement not established (inconclusive): extend the size series",
+     "run/tau_chem 6.2 < 20"
+    ]
+   },
+   {
+    "model": "D3_dW6.5",
+    "rho": 0.005,
+    "N": 1000,
+    "D": 3,
+    "dW": 6.5,
+    "class": "marginal",
+    "size": "size requirement not established (inconclusive): extend the size series",
+    "md_vs_mc": "not shown within 5 %",
+    "reasons": [
+     "size requirement not established (inconclusive): extend the size series",
+     "run/tau_chem 8.5 < 20"
+    ]
+   },
+   {
+    "model": "D3_dW7",
+    "rho": 0.005,
+    "N": 1000,
+    "D": 3,
+    "dW": 7,
+    "class": "marginal",
+    "size": "size requirement not established (inconclusive): extend the size series",
+    "md_vs_mc": "different",
+    "reasons": [
+     "size requirement not established (inconclusive): extend the size series",
+     "MD composition differs from the Stage-1 K_app: +0.178 [+0.058, +0.298]",
+     "run/tau_chem 7.5 < 20"
+    ]
+   },
+   {
+    "model": "D3_dW8",
+    "rho": 0.005,
+    "N": 1000,
+    "D": 3,
+    "dW": 8,
+    "class": "marginal",
+    "size": "size requirement not established (inconclusive): extend the size series",
+    "md_vs_mc": "not shown within 5 %",
+    "reasons": [
+     "size requirement not established (inconclusive): extend the size series",
+     "run/tau_chem 2.4 < 20"
+    ]
+   },
+   {
+    "model": "D3_dW9",
+    "rho": 0.005,
+    "N": 1000,
+    "D": 3,
+    "dW": 9,
+    "class": "marginal",
+    "size": "size requirement not established (inconclusive): extend the size series",
+    "md_vs_mc": "not shown within 5 %",
+    "reasons": [
+     "size requirement not established (inconclusive): extend the size series",
+     "run/tau_chem 3.8 < 20"
+    ]
+   },
+   {
+    "model": "D4_dW6.5",
+    "rho": 0.005,
+    "N": 1000,
+    "D": 4,
+    "dW": 6.5,
+    "class": "marginal",
+    "size": "size requirement not established (inconclusive): extend the size series",
+    "md_vs_mc": "not shown within 5 %",
+    "reasons": [
+     "size requirement not established (inconclusive): extend the size series",
+     "run/tau_chem 6.0 < 20"
+    ]
+   },
+   {
+    "model": "D4_dW7",
+    "rho": 0.005,
+    "N": 1000,
+    "D": 4,
+    "dW": 7,
+    "class": "marginal",
+    "size": "size requirement not established (inconclusive): extend the size series",
+    "md_vs_mc": "not shown within 5 %",
+    "reasons": [
+     "size requirement not established (inconclusive): extend the size series",
+     "run/tau_chem 4.1 < 20"
+    ]
+   },
+   {
+    "model": "D4_dW8",
+    "rho": 0.005,
+    "N": 1000,
+    "D": 4,
+    "dW": 8,
+    "class": "marginal",
+    "size": "size requirement not established (inconclusive): extend the size series",
+    "md_vs_mc": "not shown within 5 %",
+    "reasons": [
+     "size requirement not established (inconclusive): extend the size series",
+     "run/tau_chem 2.9 < 20"
+    ]
+   },
+   {
+    "model": "D4_dW9",
+    "rho": 0.005,
+    "N": 1000,
+    "D": 4,
+    "dW": 9,
+    "class": "marginal",
+    "size": "size requirement not established (inconclusive): extend the size series",
+    "md_vs_mc": "not shown within 5 %",
+    "reasons": [
+     "size requirement not established (inconclusive): extend the size series",
+     "run/tau_chem 2.5 < 20"
+    ]
+   }
+  ]
+ },
+ "findings": [
+  {
+   "id": "run_over_tau_chem",
+   "status": "unresolved",
+   "text": "run/tau_chem per pilot replica 2.4-19.8 < 20 for all 12 states"
+  },
+  {
+   "id": "tau_chem_vs_estimate",
+   "status": "finding",
+   "text": "measured tau_chem (lasting-dimer rates) is 12-28 times the database estimate (all committed bonds): most bonds are collision complexes that redissociate; a bond lasts with probability 0.045-0.083"
+  },
+  {
+   "id": "size",
+   "status": "unresolved",
+   "text": "size requirement not established for any family (size pilots N = 2000, 4096, 8000 not resolved; comparison inconclusive)"
+  },
+  {
+   "id": "md_vs_mc_composition",
+   "status": "unresolved",
+   "text": "MD vs Stage-1 MC composition: D3_dW7 N 1000: +0.178 [+0.058, +0.298] (different); the other 20 states not shown within 5 %"
+  },
+  {
+   "id": "replica_temperature",
+   "status": "finding (post hoc); D3_dW7 still unresolved",
+   "text": "the NVE replicas run at their own temperatures, 0.957-1.033 (canonical energy fluctuation of the starting states plus the composition-energy coupling), and the composition, rates and transport follow them. With the replica temperature as control variate (common coefficient dlnK/dT = -4.99 +- 1.00 over all runs, 62 dof; the database values -7.6 to -9.7 are larger because the composition lags the replica temperature in runs of a few tau_chem) the D3_dW7 difference becomes +0.096 [-0.076, +0.268]: no longer significant, but not shown within 5 % either, so NOT resolved. Over the 21 states one raw difference significant at 5 % is about what chance gives (1.1 expected); with a Holm correction none is (0 significant). This is an analysis of the existing data, not a change of the Stage-2 gate; Stage 3 tests the composition with 8 replicas, the predefined control variate and Holm's correction"
+  },
+  {
+   "id": "gk_temperature",
+   "status": "finding",
+   "text": "the Green-Kubo prefactors used the target temperature 1, not the replica temperature (1/T for eta, 1/T^2 for lambda): second order in the replica mean (mean T ~ 1), but it adds replica scatter (up to ~6 % for lambda at T = 1.03); Stage 3 uses the replica temperature"
+  },
+  {
+   "id": "bulk_viscosity",
+   "status": "unresolved (preliminary values kept)",
+   "text": "bulk viscosity relative errors 0.06-0.33; the plateau cuts are mostly shorter than the chemical relaxation time, so the slow chemical part is only partly contained; the values are preliminary and kept in results/stage2/summary.json"
+  },
+  {
+   "id": "bulk_correlation_time_D4",
+   "status": "not understood",
+   "text": "the bulk-stress correlation time (integral to the first zero / C(0)) is 0.007-0.011 for the D4 models against 10-830 for D2/D3; plausibly C(0) is dominated by fast vibrations of the deep-well bonds (the shear time also falls from ~12 (D2) to ~3.8 (D4)); not tested"
+  },
+  {
+   "id": "lag_grid",
+   "status": "corrected (2026-12-26, after the data)",
+   "text": "stable-bond lag grid in collision times (see 'Changes of the Stage-2 methodology')"
+  }
+ ],
+ "cost_of_20_tau_pilots": [
+  {
+   "model": "D2_dW6.5",
+   "tau_chem": 2123.0490011332145,
+   "t_per_replica": 42000.0,
+   "run_over_tau": 19.782868872824775,
+   "t_20tau": 42460.98002266429,
+   "extra_core_hours_4_pilots": 0.7859279273889428,
+   "wall_days_per_pilot": 0.7540834287686534,
+   "core_hours_production_50tau_5_replicas": 226.22502863059597
+  },
+  {
+   "model": "D2_dW7",
+   "tau_chem": 3494.7223152236475,
+   "t_per_replica": 52000.0,
+   "run_over_tau": 14.87957992355459,
+   "t_20tau": 69894.44630447295,
+   "extra_core_hours_4_pilots": 30.508056202873437,
+   "wall_days_per_pilot": 1.2412741430147505,
+   "core_hours_production_50tau_5_replicas": 372.3822429044252
+  },
+  {
+   "model": "D2_dW8",
+   "tau_chem": 6739.595808645123,
+   "t_per_replica": 68259.3052,
+   "run_over_tau": 10.128100725631251,
+   "t_20tau": 134791.91617290245,
+   "extra_core_hours_4_pilots": 113.74292231053133,
+   "wall_days_per_pilot": 2.4003934288057867,
+   "core_hours_production_50tau_5_replicas": 720.118028641736
+  },
+  {
+   "model": "D2_dW9",
+   "tau_chem": 16757.54891139815,
+   "t_per_replica": 103674.03020000001,
+   "run_over_tau": 6.18670610768637,
+   "t_20tau": 335150.978227963,
+   "extra_core_hours_4_pilots": 393.98093360349804,
+   "wall_days_per_pilot": 5.942055660820209,
+   "core_hours_production_50tau_5_replicas": 1782.616698246063
+  },
+  {
+   "model": "D3_dW6.5",
+   "tau_chem": 4925.08816448747,
+   "t_per_replica": 42000.0,
+   "run_over_tau": 8.527766122613308,
+   "t_20tau": 98501.76328974939,
+   "extra_core_hours_4_pilots": 97.19261491813046,
+   "wall_days_per_pilot": 1.7649972671137402,
+   "core_hours_production_50tau_5_replicas": 529.4991801341221
+  },
+  {
+   "model": "D3_dW7",
+   "tau_chem": 8348.547164817397,
+   "t_per_replica": 62865.0052,
+   "run_over_tau": 7.530053308547728,
+   "t_20tau": 166970.94329634795,
+   "extra_core_hours_4_pilots": 181.13649169473035,
+   "wall_days_per_pilot": 3.0262173557595164,
+   "core_hours_production_50tau_5_replicas": 907.8652067278549
+  },
+  {
+   "model": "D3_dW8",
+   "tau_chem": 15217.681609539484,
+   "t_per_replica": 36000.0,
+   "run_over_tau": 2.3656691553746754,
+   "t_20tau": 304353.6321907897,
+   "extra_core_hours_4_pilots": 462.38468996677983,
+   "wall_days_per_pilot": 5.462648092056132,
+   "core_hours_production_50tau_5_replicas": 1638.7944276168398
+  },
+  {
+   "model": "D3_dW9",
+   "tau_chem": 42135.747256245595,
+   "t_per_replica": 159775.98020000002,
+   "run_over_tau": 3.7919341795063843,
+   "t_20tau": 842714.9451249118,
+   "extra_core_hours_4_pilots": 1186.3102327085164,
+   "wall_days_per_pilot": 15.248455175639252,
+   "core_hours_production_50tau_5_replicas": 4574.536552691777
+  },
+  {
+   "model": "D4_dW6.5",
+   "tau_chem": 10304.343527558738,
+   "t_per_replica": 61835.0052,
+   "run_over_tau": 6.000867986846872,
+   "t_20tau": 206086.87055117477,
+   "extra_core_hours_4_pilots": 256.4779117849313,
+   "wall_days_per_pilot": 3.8168722345302224,
+   "core_hours_production_50tau_5_replicas": 1145.0616703590667
+  },
+  {
+   "model": "D4_dW7",
+   "tau_chem": 17509.052348966314,
+   "t_per_replica": 71078.48019999999,
+   "run_over_tau": 4.059527539432839,
+   "t_20tau": 350181.0469793263,
+   "extra_core_hours_4_pilots": 495.9612920608151,
+   "wall_days_per_pilot": 6.481945214292612,
+   "core_hours_production_50tau_5_replicas": 1944.5835642877832
+  },
+  {
+   "model": "D4_dW8",
+   "tau_chem": 39758.509764976305,
+   "t_per_replica": 113826.9177,
+   "run_over_tau": 2.8629573485742505,
+   "t_20tau": 795170.1952995261,
+   "extra_core_hours_4_pilots": 1203.988230374238,
+   "wall_days_per_pilot": 14.636765889539165,
+   "core_hours_production_50tau_5_replicas": 4391.0297668617495
+  },
+  {
+   "model": "D4_dW9",
+   "tau_chem": 93064.45422915518,
+   "t_per_replica": 229989.1427,
+   "run_over_tau": 2.471288792321195,
+   "t_20tau": 1861289.0845831037,
+   "extra_core_hours_4_pilots": 2900.2990181279974,
+   "wall_days_per_pilot": 34.47081505029901,
+   "core_hours_production_50tau_5_replicas": 10341.244515089702
+  }
+ ],
+ "cost_totals": {
+  "extra_core_hours_4_pilots": 7322.768321680431,
+  "core_hours_production_50tau_5_replicas": 28573.956882191716
+ },
+ "temperature_analysis": [
+  {
+   "model": "D2_dW6.5",
+   "N": 1000,
+   "replicas": 4,
+   "T_min": 0.9571550168332423,
+   "T_max": 1.0265848698756186,
+   "raw": {
+    "est": -0.00043275971993583795,
+    "se": 0.08588315257972216,
+    "dof": 3,
+    "ci90": [
+     -0.2025158177400221,
+     0.20165029830015044
+    ],
+    "ci95": [
+     -0.2737129512286118,
+     0.2728474317887401
+    ],
+    "p": 0.9962946672752683,
+    "different": false,
+    "within_5pct": false,
+    "different_holm": false
+   },
+   "T_adjusted": {
+    "est": -0.022936234277702527,
+    "se": 0.0209342946335271,
+    "dof": 3,
+    "ci90": [
+     -0.0721946295503918,
+     0.02632216099498675
+    ],
+    "ci95": [
+     -0.08954915980158576,
+     0.043676691246180704
+    ],
+    "p": 0.3577593157665122,
+    "different": false,
+    "within_5pct": false
+   }
+  },
+  {
+   "model": "D2_dW7",
+   "N": 1000,
+   "replicas": 4,
+   "T_min": 0.9795901290743907,
+   "T_max": 1.0320670375776904,
+   "raw": {
+    "est": -0.05067855575963898,
+    "se": 0.09801165008281376,
+    "dof": 3,
+    "ci90": [
+     -0.2812999684044998,
+     0.17994285688522182
+    ],
+    "ci95": [
+     -0.36255162632315235,
+     0.2611945148038744
+    ],
+    "p": 0.6489203100586671,
+    "different": false,
+    "within_5pct": false,
+    "different_holm": false
+   },
+   "T_adjusted": {
+    "est": -0.036446559605243345,
+    "se": 0.09397369613272681,
+    "dof": 3,
+    "ci90": [
+     -0.25756666660554955,
+     0.18467354739506286
+    ],
+    "ci95": [
+     -0.33547086069958004,
+     0.26257774148909335
+    ],
+    "p": 0.728649004373586,
+    "different": false,
+    "within_5pct": false
+   }
+  },
+  {
+   "model": "D2_dW7",
+   "N": 2000,
+   "replicas": 4,
+   "T_min": 0.988519110635459,
+   "T_max": 1.0210559673442077,
+   "raw": {
+    "est": -0.04664098123927207,
+    "se": 0.05875174777121401,
+    "dof": 3,
+    "ci90": [
+     -0.18488384374493866,
+     0.09160188126639451
+    ],
+    "ci95": [
+     -0.23358904264727504,
+     0.1403070801687309
+    ],
+    "p": 0.4945196912998005,
+    "different": false,
+    "within_5pct": false,
+    "different_holm": false
+   },
+   "T_adjusted": {
+    "est": -0.0341839524917813,
+    "se": 0.04223545187410742,
+    "dof": 3,
+    "ci90": [
+     -0.13356397075155607,
+     0.06519606576799346
+    ],
+    "ci95": [
+     -0.1685771603551911,
+     0.1002092553716285
+    ],
+    "p": 0.4842386180626714,
+    "different": false,
+    "within_5pct": false
+   }
+  },
+  {
+   "model": "D2_dW7",
+   "N": 4096,
+   "replicas": 4,
+   "T_min": 0.9819235070876722,
+   "T_max": 1.0127882450670238,
+   "raw": {
+    "est": -0.05100354662756901,
+    "se": 0.07413395600455097,
+    "dof": 3,
+    "ci90": [
+     -0.22544074510627746,
+     0.12343365185113944
+    ],
+    "ci95": [
+     -0.2868977946340502,
+     0.18489070137891217
+    ],
+    "p": 0.5504983015759265,
+    "different": false,
+    "within_5pct": false,
+    "different_holm": false
+   },
+   "T_adjusted": {
+    "est": -0.05465788144095862,
+    "se": 0.042833805699512,
+    "dof": 3,
+    "ci90": [
+     -0.15544582625191036,
+     0.04613006336999312
+    ],
+    "ci95": [
+     -0.1909550511768058,
+     0.08163928829488856
+    ],
+    "p": 0.30259490229217534,
+    "different": false,
+    "within_5pct": false
+   }
+  },
+  {
+   "model": "D2_dW7",
+   "N": 8000,
+   "replicas": 4,
+   "T_min": 0.9899325562614737,
+   "T_max": 1.0112465137686473,
+   "raw": {
+    "est": -0.05469950889484576,
+    "se": 0.06461961704104754,
+    "dof": 3,
+    "ci90": [
+     -0.20674946779243064,
+     0.09735045000273912
+    ],
+    "ci95": [
+     -0.2603191303194591,
+     0.15092011252976753
+    ],
+    "p": 0.47059680910387436,
+    "different": false,
+    "within_5pct": false,
+    "different_holm": false
+   },
+   "T_adjusted": {
+    "est": -0.04837713579533953,
+    "se": 0.04479037062973442,
+    "dof": 3,
+    "ci90": [
+     -0.15376887788710464,
+     0.057014606296425574
+    ],
+    "ci95": [
+     -0.19090009513915446,
+     0.0941458235484754
+    ],
+    "p": 0.36912496415262375,
+    "different": false,
+    "within_5pct": false
+   }
+  },
+  {
+   "model": "D2_dW8",
+   "N": 1000,
+   "replicas": 4,
+   "T_min": 0.9697245197664156,
+   "T_max": 1.0329180079759521,
+   "raw": {
+    "est": -0.11481929340979913,
+    "se": 0.11109105644996362,
+    "dof": 3,
+    "ci90": [
+     -0.37621654923656356,
+     0.1465779624169653
+    ],
+    "ci95": [
+     -0.46831103503358334,
+     0.2386724482139851
+    ],
+    "p": 0.4025056904716619,
+    "different": false,
+    "within_5pct": false,
+    "different_holm": false
+   },
+   "T_adjusted": {
+    "est": -0.12202743589864916,
+    "se": 0.08943895342217277,
+    "dof": 3,
+    "ci90": [
+     -0.3324772933010217,
+     0.08842242150372338
+    ],
+    "ci95": [
+     -0.4066221856880029,
+     0.16256731389070456
+    ],
+    "p": 0.2909479103484061,
+    "different": false,
+    "within_5pct": false
+   }
+  },
+  {
+   "model": "D2_dW9",
+   "N": 1000,
+   "replicas": 4,
+   "T_min": 0.9626214375173417,
+   "T_max": 1.0136107383342925,
+   "raw": {
+    "est": -0.2305071920215077,
+    "se": 0.07829817071176165,
+    "dof": 3,
+    "ci90": [
+     -0.4147427877062829,
+     -0.04627159633673253
+    ],
+    "ci95": [
+     -0.4796519712263333,
+     0.018637587183317844
+    ],
+    "p": 0.08171259735974695,
+    "different": false,
+    "within_5pct": false,
+    "different_holm": false
+   },
+   "T_adjusted": {
+    "est": -0.2597890570712268,
+    "se": 0.09456285158048967,
+    "dof": 3,
+    "ci90": [
+     -0.48229544684011905,
+     -0.037282667302334566
+    ],
+    "ci95": [
+     -0.5606880508003449,
+     0.041109936657891366
+    ],
+    "p": 0.09945673943325478,
+    "different": false,
+    "within_5pct": false
+   }
+  },
+  {
+   "model": "D3_dW6.5",
+   "N": 1000,
+   "replicas": 4,
+   "T_min": 0.9807667477583127,
+   "T_max": 1.0166379767733587,
+   "raw": {
+    "est": 0.015414720751965039,
+    "se": 0.029632015939994885,
+    "dof": 3,
+    "ci90": [
+     -0.054309412754842926,
+     0.085138854258773
+    ],
+    "ci95": [
+     -0.07887435396909868,
+     0.10970379547302876
+    ],
+    "p": 0.6362114678744675,
+    "different": false,
+    "within_5pct": false,
+    "different_holm": false
+   },
+   "T_adjusted": {
+    "est": 0.03214736024308218,
+    "se": 0.042806872396553196,
+    "dof": 3,
+    "ci90": [
+     -0.0685772105060075,
+     0.13287193099217187
+    ],
+    "ci95": [
+     -0.1040641077227501,
+     0.16835882820891446
+    ],
+    "p": 0.5007437702634739,
+    "different": false,
+    "within_5pct": false
+   }
+  },
+  {
+   "model": "D3_dW7",
+   "N": 1000,
+   "replicas": 4,
+   "T_min": 0.9725107653092545,
+   "T_max": 1.0074731740428233,
+   "raw": {
+    "est": 0.1762185672046097,
+    "se": 0.037565309047222536,
+    "dof": 3,
+    "ci90": [
+     0.08782739501649507,
+     0.26460973939272436
+    ],
+    "ci95": [
+     0.056685753816347606,
+     0.2957513805928718
+    ],
+    "p": 0.014419039378087195,
+    "different": true,
+    "within_5pct": false,
+    "different_holm": false
+   },
+   "T_adjusted": {
+    "est": 0.09627050647695956,
+    "se": 0.054055184678817376,
+    "dof": 3,
+    "ci90": [
+     -0.03092134307229774,
+     0.22346235602621686
+    ],
+    "ci95": [
+     -0.07573309117103733,
+     0.26827410412495645
+    ],
+    "p": 0.1587725537253435,
+    "different": false,
+    "within_5pct": false
+   }
+  },
+  {
+   "model": "D3_dW7",
+   "N": 2000,
+   "replicas": 4,
+   "T_min": 0.9927794943370416,
+   "T_max": 1.0317391177190425,
+   "raw": {
+    "est": -0.01786105351191003,
+    "se": 0.10896723562083911,
+    "dof": 3,
+    "ci90": [
+     -0.2742609589277445,
+     0.23853885190392443
+    ],
+    "ci95": [
+     -0.36459479725742006,
+     0.3288726902336
+    ],
+    "p": 0.8812202273190408,
+    "different": false,
+    "within_5pct": false,
+    "different_holm": false
+   },
+   "T_adjusted": {
+    "est": 0.022243512778229668,
+    "se": 0.07418068965388798,
+    "dof": 3,
+    "ci90": [
+     -0.15230364997736875,
+     0.1967906755338281
+    ],
+    "ci95": [
+     -0.21379944170044188,
+     0.2582864672569012
+    ],
+    "p": 0.7814524686522196,
+    "different": false,
+    "within_5pct": false
+   }
+  },
+  {
+   "model": "D3_dW7",
+   "N": 4096,
+   "replicas": 4,
+   "T_min": 0.9911585550399414,
+   "T_max": 1.0092558773050668,
+   "raw": {
+    "est": -0.05275290406167932,
+    "se": 0.03212281429280715,
+    "dof": 3,
+    "ci90": [
+     -0.12833788609265456,
+     0.022832077969295914
+    ],
+    "ci95": [
+     -0.1549676991413917,
+     0.04946189101803304
+    ],
+    "p": 0.20790571098727534,
+    "different": false,
+    "within_5pct": false,
+    "different_holm": false
+   },
+   "T_adjusted": {
+    "est": -0.047631376737562126,
+    "se": 0.03308381527994543,
+    "dof": 3,
+    "ci90": [
+     -0.12547759409127374,
+     0.030214840616149485
+    ],
+    "ci95": [
+     -0.15290407695834848,
+     0.05764132348322423
+    ],
+    "p": 0.2543169527804868,
+    "different": false,
+    "within_5pct": false
+   }
+  },
+  {
+   "model": "D3_dW7",
+   "N": 8000,
+   "replicas": 4,
+   "T_min": 0.9798335400509826,
+   "T_max": 1.0107882018206074,
+   "raw": {
+    "est": -0.00791687329073254,
+    "se": 0.10394308508050999,
+    "dof": 3,
+    "ci90": [
+     -0.25249495248517256,
+     0.23666120590370748
+    ],
+    "ci95": [
+     -0.33866377001691533,
+     0.32283002343545025
+    ],
+    "p": 0.9442736070215655,
+    "different": false,
+    "within_5pct": false,
+    "different_holm": false
+   },
+   "T_adjusted": {
+    "est": -0.020183576003677373,
+    "se": 0.07455900153902442,
+    "dof": 3,
+    "ci90": [
+     -0.19562090662500184,
+     0.1552537546176471
+    ],
+    "ci95": [
+     -0.2574303189008531,
+     0.21706316689349833
+    ],
+    "p": 0.8059961310290296,
+    "different": false,
+    "within_5pct": false
+   }
+  },
+  {
+   "model": "D3_dW8",
+   "N": 1000,
+   "replicas": 4,
+   "T_min": 0.9584104265738819,
+   "T_max": 1.027917057233701,
+   "raw": {
+    "est": -0.17578781017418021,
+    "se": 0.08440658872257192,
+    "dof": 3,
+    "ci90": [
+     -0.374396513438392,
+     0.022820893090031547
+    ],
+    "ci95": [
+     -0.4443695754894041,
+     0.09279395514104366
+    ],
+    "p": 0.15507746656948118,
+    "different": false,
+    "within_5pct": false,
+    "different_holm": false
+   },
+   "T_adjusted": {
+    "est": -0.16074256130618003,
+    "se": 0.09016257048658584,
+    "dof": 3,
+    "ci90": [
+     -0.3728950896611165,
+     0.05140996704875647
+    ],
+    "ci95": [
+     -0.4476398605944962,
+     0.1261547379821361
+    ],
+    "p": 0.2009516812721548,
+    "different": false,
+    "within_5pct": false
+   }
+  },
+  {
+   "model": "D3_dW9",
+   "N": 1000,
+   "replicas": 4,
+   "T_min": 0.9871701032419844,
+   "T_max": 1.0088408530965272,
+   "raw": {
+    "est": -0.08596450666321931,
+    "se": 0.10252354335528674,
+    "dof": 3,
+    "ci90": [
+     -0.327202404178209,
+     0.15527339085177042
+    ],
+    "ci95": [
+     -0.4121944216197417,
+     0.24026540829330306
+    ],
+    "p": 0.4812399395657775,
+    "different": false,
+    "within_5pct": false,
+    "different_holm": false
+   },
+   "T_adjusted": {
+    "est": -0.07482541880710714,
+    "se": 0.08649624859626916,
+    "dof": 3,
+    "ci90": [
+     -0.2783510917541285,
+     0.1287002541399142
+    ],
+    "ci95": [
+     -0.3500564818404356,
+     0.2004056442262213
+    ],
+    "p": 0.46622405751751084,
+    "different": false,
+    "within_5pct": false
+   }
+  },
+  {
+   "model": "D4_dW6.5",
+   "N": 1000,
+   "replicas": 4,
+   "T_min": 0.9941022163342237,
+   "T_max": 1.009300084443252,
+   "raw": {
+    "est": 0.009713046947570358,
+    "se": 0.05432418987411484,
+    "dof": 3,
+    "ci90": [
+     -0.11811177182622187,
+     0.1375378657213626
+    ],
+    "ci95": [
+     -0.16314652523186304,
+     0.18257261912700376
+    ],
+    "p": 0.8687957709569842,
+    "different": false,
+    "within_5pct": false,
+    "different_holm": false
+   },
+   "T_adjusted": {
+    "est": 0.03295084741498111,
+    "se": 0.06352307565322167,
+    "dof": 3,
+    "ci90": [
+     -0.1165189495970495,
+     0.18242064442701172
+    ],
+    "ci95": [
+     -0.16917957931357025,
+     0.23508127414353247
+    ],
+    "p": 0.6343723422311641,
+    "different": false,
+    "within_5pct": false
+   }
+  },
+  {
+   "model": "D4_dW7",
+   "N": 1000,
+   "replicas": 4,
+   "T_min": 0.9805788844584272,
+   "T_max": 1.0019965717312451,
+   "raw": {
+    "est": 0.059921139334651485,
+    "se": 0.08291274931724307,
+    "dof": 3,
+    "ci90": [
+     -0.13517255980882148,
+     0.25501483847812445
+    ],
+    "ci95": [
+     -0.203907228992816,
+     0.32374950766211896
+    ],
+    "p": 0.5106227603582919,
+    "different": false,
+    "within_5pct": false,
+    "different_holm": false
+   },
+   "T_adjusted": {
+    "est": 0.010034213141387749,
+    "se": 0.08694868828575003,
+    "dof": 3,
+    "ci90": [
+     -0.19455605039498208,
+     0.21462447667775758
+    ],
+    "ci95": [
+     -0.26663651298386887,
+     0.28670493926664437
+    ],
+    "p": 0.914949599112898,
+    "different": false,
+    "within_5pct": false
+   }
+  },
+  {
+   "model": "D4_dW7",
+   "N": 2000,
+   "replicas": 4,
+   "T_min": 0.985300172601359,
+   "T_max": 1.0136331797136904,
+   "raw": {
+    "est": 0.0002170257249178853,
+    "se": 0.02170955925708939,
+    "dof": 3,
+    "ci90": [
+     -0.050865567207013455,
+     0.051299618656849226
+    ],
+    "ci95": [
+     -0.06886279183114055,
+     0.06929684328097632
+    ],
+    "p": 0.9926466965687689,
+    "different": false,
+    "within_5pct": false,
+    "different_holm": false
+   },
+   "T_adjusted": {
+    "est": 0.008475986418836179,
+    "se": 0.02802554051435246,
+    "dof": 3,
+    "ci90": [
+     -0.057468110411435167,
+     0.07442008324910752
+    ],
+    "ci95": [
+     -0.08070128349783336,
+     0.09765325633550571
+    ],
+    "p": 0.7810718510249592,
+    "different": false,
+    "within_5pct": false
+   }
+  },
+  {
+   "model": "D4_dW7",
+   "N": 4096,
+   "replicas": 4,
+   "T_min": 0.9990520159824218,
+   "T_max": 1.0247744211372707,
+   "raw": {
+    "est": -0.17240387828992,
+    "se": 0.09121290739701655,
+    "dof": 3,
+    "ci90": [
+     -0.38702784939509993,
+     0.042220092815259985
+    ],
+    "ci95": [
+     -0.46264334962722664,
+     0.11783559304738667
+    ],
+    "p": 0.18408610196984307,
+    "different": false,
+    "within_5pct": false,
+    "different_holm": false
+   },
+   "T_adjusted": {
+    "est": -0.13752646377830025,
+    "se": 0.07139315579976303,
+    "dof": 3,
+    "ci90": [
+     -0.3055145593751427,
+     0.030461631818542195
+    ],
+    "ci95": [
+     -0.36469948553314624,
+     0.08964655797654572
+    ],
+    "p": 0.17143634708102462,
+    "different": false,
+    "within_5pct": false
+   }
+  },
+  {
+   "model": "D4_dW7",
+   "N": 8000,
+   "replicas": 4,
+   "T_min": 0.981554317638435,
+   "T_max": 1.0039270125414643,
+   "raw": {
+    "est": 0.07846864186826097,
+    "se": 0.07229026377368533,
+    "dof": 3,
+    "ci90": [
+     -0.09163034879122062,
+     0.24856763252774255
+    ],
+    "ci95": [
+     -0.15155897745960575,
+     0.3084962611961277
+    ],
+    "p": 0.3414067843543918,
+    "different": false,
+    "within_5pct": false,
+    "different_holm": false
+   },
+   "T_adjusted": {
+    "est": 0.058612255770871924,
+    "se": 0.04475676359811237,
+    "dof": 3,
+    "ci90": [
+     -0.046700408975486496,
+     0.16392492051723034
+    ],
+    "ci95": [
+     -0.08380376599832162,
+     0.20102827754006547
+    ],
+    "p": 0.27025323913371657,
+    "different": false,
+    "within_5pct": false
+   }
+  },
+  {
+   "model": "D4_dW8",
+   "N": 1000,
+   "replicas": 4,
+   "T_min": 1.0001000870102266,
+   "T_max": 1.0091564543772082,
+   "raw": {
+    "est": 0.033616710677455204,
+    "se": 0.06081627052474908,
+    "dof": 3,
+    "ci90": [
+     -0.1094839738672794,
+     0.1767173952221898
+    ],
+    "ci95": [
+     -0.1599006621322964,
+     0.2271340834872068
+    ],
+    "p": 0.6131933018641809,
+    "different": false,
+    "within_5pct": false,
+    "different_holm": false
+   },
+   "T_adjusted": {
+    "est": 0.052248885462136574,
+    "se": 0.05134810826653158,
+    "dof": 3,
+    "ci90": [
+     -0.06857321328901224,
+     0.17307098421328537
+    ],
+    "ci95": [
+     -0.11114079504196692,
+     0.21563856596624006
+    ],
+    "p": 0.3730033770159675,
+    "different": false,
+    "within_5pct": false
+   }
+  },
+  {
+   "model": "D4_dW9",
+   "N": 1000,
+   "replicas": 4,
+   "T_min": 0.9689487614117337,
+   "T_max": 1.0312603187156615,
+   "raw": {
+    "est": -0.014551924765651703,
+    "se": 0.1219299300238336,
+    "dof": 3,
+    "ci90": [
+     -0.3014530501117322,
+     0.2723492005804288
+    ],
+    "ci95": [
+     -0.4025329621014902,
+     0.3734291125701868
+    ],
+    "p": 0.9131326011400032,
+    "different": false,
+    "within_5pct": false,
+    "different_holm": false
+   },
+   "T_adjusted": {
+    "est": -0.021510666126026146,
+    "se": 0.08003103086464476,
+    "dof": 3,
+    "ci90": [
+     -0.20982368175053528,
+     0.166802349498483
+    ],
+    "ci95": [
+     -0.2761694063373258,
+     0.2331480740852735
+    ],
+    "p": 0.8074616551230147,
+    "different": false,
+    "within_5pct": false
+   }
+  }
+ ],
+ "dlnK_dT_database": {
+  "D2_dW9": -7.7283013146540585,
+  "D3_dW7": -8.677155255578013,
+  "D3_dW8": -8.704336262978266,
+  "D3_dW6.5": -8.661182070402637,
+  "D3_dW9": -8.72698704731493,
+  "D4_dW7": -9.686759155578594,
+  "D4_dW8": -9.708069231982345,
+  "D4_dW6.5": -9.674615121074075,
+  "D2_dW8": -7.699554581246598,
+  "D4_dW9": -9.726438833826771,
+  "D2_dW7": -7.663600855745717,
+  "D2_dW6.5": -7.641719243881773
+ },
+ "dlnK_dT_common": {
+  "all": [
+   -4.990640025410889,
+   0.9990956188964698
+  ],
+  "dof": 62,
+  "families": {
+   "D2": [
+    -4.413637202368721,
+    1.5994091686528702
+   ],
+   "D3": [
+    -4.910199623848394,
+    1.8635798817921672
+   ],
+   "D4": [
+    -6.283859220294884,
+    1.8935635373266757
+   ]
+  }
+ },
+ "stage3": {
+  "scope": "A",
+  "plan": "pipeline/gates/stage3_plan.json"
+ }
+}

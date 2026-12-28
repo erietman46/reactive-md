@@ -338,6 +338,63 @@ criterion of 20 τ_chem per replica, D4_dW9 alone would need ≈ 1.8·10⁶ time
 units per replica, beyond the 250 core-hour budget. Both statements are to
 be checked by the re-analysis with the corrected grid.
 
+**Stage 2 closed as unresolved; Stage 3 scope A planned (2026-12-28).**
+With the corrected lag grid (commit 2a1d76e, results in 7fde061) none of the
+12 states passes the original gate (run/τ_chem 2.4-19.8 < 20 everywhere,
+size requirement inconclusive, D3_dW7 MD composition +0.178 [+0.058,
++0.298] against the Stage-1 K_app). The project lead closed Stage 2 as
+unresolved under that gate (not passed) and moved to Stage 3, scope A.
+`stage2.py close --write` keeps the gate, its evaluation and every finding
+(`gates/stage2.json`, `results/stage2/closure.md`); the Stage-2 report,
+summary and gate evaluation are unchanged. Findings recorded there, all
+from the existing data:
+
+* τ_chem from the lasting-dimer rates is 12-28× the database estimate; a
+  committed bond lasts with probability 0.045-0.083.
+* 20 τ_chem in the 4 existing pilots of each state would cost 7,323 more
+  core-hours (34 days for the slowest pilot), and the original production
+  plan another 28,574: the pilots would become the production runs. It is
+  also not needed for unbiased estimates (next point).
+* The NVE replicas run at their own temperatures, 0.957-1.033, and the
+  composition, rates and transport follow them. Because the replicas start
+  from canonical MC states, the replica temperature has canonical mean 1 and
+  is a valid control variate. With a coefficient common to all runs
+  (dlnK/dT = −4.99 ± 1.00) the D3_dW7 difference becomes +0.096 [−0.076,
+  +0.268]: not significant, not within 5 % either, so **not resolved**. Over
+  the 21 states one raw difference at 5 % is what chance gives; with Holm's
+  correction none is significant. Post hoc, not a change of the gate.
+* The Green-Kubo prefactors used the target T = 1 instead of the replica
+  temperature (adds replica scatter, up to ~6 % for λ). Stage 3 corrects it.
+* The D4 bulk-stress correlation time (0.007-0.011 vs 10-830 for D2/D3) is
+  not understood (plausibly fast bond vibrations; untested).
+
+The Stage-3 plan (`results/stage3/plan.md`, criteria `patchy/plan3.py`,
+`gates/stage3_plan.json` with `approved: false`) was prepared and NOT
+launched: 8 replicas per state (the 4 pilots continued), errors from
+replica scatter only, the temperature control variate with family-pooled
+coefficients, phase 1 to 5 % and phase 2 to 2.5 %, a slow-tail test of every
+Green-Kubo integral, an extension model with the slow composition part
+decaying as an Ornstein-Uhlenbeck time average, a size comparison N = 1000
+vs 8000, Holm-corrected composition tests, barrier-equivalence tests within
+±5 % per family. Budget: 6,602 new core-hours (upper estimate 10,005), the
+longest replica ≈ 250 h. With 2.5 % per state the barrier test has 80 %
+power only for margins of ≈ ±8 %; powering it for ±5 % needs ≈ 1.5 % per
+state, 10,488 core-hours (option B in the plan). Bulk viscosity: desk
+assessment only; the Mandelstam-Leontovich prediction truncated at the
+Green-Kubo cut fits the preliminary values with slope 0.55 ± 0.04 and
+χ² = 39.2 / 19 (p ≈ 0.004), so it is not validated by them. Tested
+locally: the estimators (`tests/test_stage3_plan.py`), a toy campaign
+end to end with the engine (`tests/test_stage3_campaign.py`), and the
+follow-up job chain with a stand-in sbatch (resubmission, extension, stop
+after phase 1, phase 2). Not tested: anything on DelftBlue.
+
+Test change (2026-12-28):
+`test_engine_integration.py::test_a_cancelled_run_is_analysed_at_its_last_checkpoint`
+sent the stop signal after a fixed 12 s and then required t > 30; on a
+slower container the run reached 28 and the test failed (2 of 3 runs). It
+now sends the signal once results.json is past t = 31 (at most 300 s); the
+assertions are unchanged.
+
 ## 4. What requires the cluster (not run)
 
 * Stage 1 at full statistics: 2·10⁵ MC cycles × 4 replicas for D = 2, 3, 4 ×

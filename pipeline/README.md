@@ -52,12 +52,17 @@ pipeline/
     numerics.py                time-step acceptance criteria
     workflow.py                configs, deterministic ids/seeds, task lists, SLURM arrays, job states
     figures.py                 figures 1–16 (+ CSV of every plotted number)
+    plan3.py                   Stage-3 criteria (CRITERIA3), control-variate estimators, equivalence
+                               tests, adaptive extension, budget, bulk-viscosity desk assessment
+    plan_text.py               text of the Stage-3 plan and report
   stage1.py, stage2.py, stage3.py   the three independently executable stages
-  gates/stage1.json, gates/stage2.json   the approval files written by the gates (version-controlled)
+  gates/stage1.json        Stage-1 approval; gates/stage2.json: Stage-2 closure (closed-unresolved)
+  gates/stage3_plan.json   the Stage-3 plan (approved: false until the project lead approves it)
   IMPLEMENTATION_REPORT.md the implementation status, local test and pilot results, open questions, costs
   local_pilots/            reports, summaries and figures of the short local pilots (not results)
   models/cost_estimate.csv per-state cost estimate (stage2.py estimate)
   slurm/env.sh, run_task.sh, build.sh   cluster environment, task runner, build
+  slurm/stage2_next.sh, stage3_next.sh  follow-up jobs (resubmission, extension rounds, collect)
   reference/               the generator (HTML), its JS core and Fortran routine (cross-checks)
   tests/                   pytest suite
 ```
@@ -166,6 +171,17 @@ Stage-2 MD validation); `--write` records the approved production states.
 
 ## Stage 2 — MD pilots at the common production density
 
+**Closed 2026-12-28 as UNRESOLVED** under its original criteria (no state
+reached run/τ_chem ≥ 20; the size requirement and the D3_dW7 MD-vs-MC
+composition remained open). `python3 pipeline/stage2.py close --write` wrote
+`gates/stage2.json` and `results/stage2/closure.md`: the original gate and
+its evaluation, every unresolved finding, why 20 τ_chem in separate pilots
+is inefficient (7,323 core-hours more for the pilots, 34 days for the
+slowest one, and the 28,574 core-hours of the original production plan on
+top), and a post-hoc analysis at the replica temperatures (D3_dW7 still not
+resolved). `gate --write` is refused after the closure. The open questions
+are answered inside the Stage-3 production validation.
+
 On the cluster: `./full.sh submit-s2` (after `./full.sh gate-s1 --write`
 has written a `ready_for_stage2` gate, committed and pulled), then
 `./full.sh status-s2`, `extend-s2`, `collect-s2`, `gate-s2 [--write]`. By hand:
@@ -255,42 +271,65 @@ chosen by a nested Poisson test (no excess dissociations at ages ≥ L).
 τ estimates use (i)-type TST rates and underestimate τ_chem (by 15× for
 D3/ΔW = 7 at ρ = 0.01). Fig. 5b shows k(L).
 
-## Stage 3 — production and transport
+## Stage 3 — production (scope A)
+
+D, η, λ and the reaction kinetics of all 12 models at ρ* = 0.005, T* = 1,
+Δt* = 5·10⁻⁵, N = 1000, potentials unchanged; no bulk-viscosity production.
+The plan with criteria and budget is `results/stage3/plan.md` (from
+`patchy/plan3.py`, pinned by `tests/test_stage3_plan.py`). Nothing runs
+before `gates/stage3_plan.json` is approved (`prepare` and `extend` refuse
+otherwise; once approved, a change of `CRITERIA3` is refused too).
+
+On the cluster, after approval: `./full.sh submit-s3` (phase 1: prepare,
+array, follow-up jobs; stops after phase 1), then review
+`pipeline/results/stage3/phase1/report.md` and `./full.sh extend-s3 2`
+(phase 2). `./full.sh status-s3 | collect-s3 | cancel-s3`. By hand:
 
 ```bash
-python3 pipeline/stage3.py reference
+python3 pipeline/stage3.py plan --write --write-gate
 ```
 
 ```bash
-python3 pipeline/stage3.py prepare-validation --reactive D3_dW7:0.01
+python3 pipeline/stage3.py prepare --dry-run
 ```
 
 ```bash
-sbatch $PATCHY_RUNS/stage3/tasks/validation.sbatch
+python3 pipeline/stage3.py extend --phase 1 --campaign p1r1
 ```
 
 ```bash
-python3 pipeline/stage3.py collect --group validation
+python3 pipeline/stage3.py collect
 ```
 
-```bash
-python3 pipeline/stage3.py prepare-production
-```
+* **Replicas**: 8 per state (D4_dW7: 6, its number of Stage-1 MC states).
+  The 4 Stage-2 pilots are copied to `stage3/production` (Stage 2 stays
+  untouched) and continued; new replicas get pilot 0's input with only the
+  id, seed and initial MC state changed.
+* **Errors** from the scatter of independent replicas only. The replica
+  ensemble is canonical (MC start, NVE), so replica means are unbiased at
+  any run/τ_chem. Temperature control variate ȳ − b(T̄ − 1), unbiased for
+  any b, b common to a family; Green-Kubo prefactors at the replica
+  temperature; composition covariate f − f_MC (secondary).
+* **Adaptive extension**: phase 1 to 5 %, phase 2 to 2.5 % (kinetics 5 %),
+  with the slow composition part of the variance decaying as an
+  Ornstein-Uhlenbeck time average with the measured τ_chem, a slow-tail test
+  of every Green-Kubo integral, ≤ 600 core-hours per replica, ≤ 4 rounds per
+  phase.
+* **Size**: N = 1000 vs 8000 for D2/D3/D4_dW7 per observable (margins ±5 %
+  D and k_f(all), ±10 % η, λ, lasting-dimer kinetics, K), the Stage-2
+  N = 2000/4096 pilots in a 1/L trend fit.
+* **Analyses** (`collect` → `stage3/report.md`): MD vs MC composition with
+  Holm's correction and pooled equivalence; k_f, k_b, lasting probability,
+  lifetimes, τ_chem; barrier trend per family with a ±5 % equivalence
+  margin (insignificance is reported as inconclusive, never as no effect);
+  theory comparison (Chapman–Enskog, Eucken, Butler–Brokaw; the project's own
+  predictions from `models/analytical_predictions.json` when supplied);
+  composition, well-depth and chemical-timescale influences separately.
+* **Bulk viscosity**: desk assessment only (plan section 9).
 
-```bash
-sbatch $PATCHY_RUNS/stage3/tasks/production.sbatch
-```
-
-```bash
-python3 pipeline/stage3.py collect --group production
-```
-
-The validation group contains the monatomic LJ benchmark (point particles,
-same cutoff convention, compared with the exact Chapman–Enskog reference of
-the truncated potential), the nonreactive two-site benchmark, and, for a
-reactive state, sampling-frequency (5× coarser current sampling) and
-time-step (2Δt) checks. `prepare-production` only accepts a reviewed Stage-2
-matrix.
+The earlier validation group (monatomic LJ and nonreactive benchmarks,
+sampling and time-step checks) is kept: `stage3.py reference`,
+`prepare-validation`, `collect-validation`.
 
 ## Cluster profiles and DelftBlue
 

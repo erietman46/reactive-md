@@ -28,14 +28,27 @@ def config():
     return cfg
 
 
-def run(d, cfg, interrupt_after=None):
+def run(d, cfg, interrupt_after=None, interrupt_past=None):
+    """interrupt_after: SIGTERM after that many seconds; interrupt_past:
+    SIGTERM once results.json is past that simulated time (independent of
+    the speed of the machine; at most 300 s)."""
     os.makedirs(d, exist_ok=True)
     with open(os.path.join(d, "config.json"), "w") as f:
         json.dump(cfg, f)
-    if interrupt_after is None:
+    if interrupt_after is None and interrupt_past is None:
         return subprocess.call([io.BINARY, "md", "config.json", "--out", d], cwd=d)
     p = subprocess.Popen([io.BINARY, "md", "config.json", "--out", d], cwd=d)
-    time.sleep(interrupt_after)
+    if interrupt_past is None:
+        time.sleep(interrupt_after)
+    else:
+        t0 = time.time()
+        while time.time() - t0 < 300 and p.poll() is None:
+            time.sleep(0.5)
+            try:
+                if io.read_json(os.path.join(d, "results.json"))["time"] > interrupt_past:
+                    break
+            except (OSError, ValueError, KeyError):
+                pass
     p.send_signal(signal.SIGTERM)
     code = p.wait()
     return code
@@ -180,7 +193,7 @@ def test_a_cancelled_run_is_analysed_at_its_last_checkpoint(tmp_path):
     cfg["checkpoint"] = c0["checkpoint"]
     cfg["stages"][-1]["time"] = 1000.0
     a = str(tmp_path / "a")
-    assert run(a, cfg, interrupt_after=12.0) == 2
+    assert run(a, cfg, interrupt_past=31.0) == 2
     assert io.status(a)["state"] == "incomplete"
     t_end = io.read_json(os.path.join(a, "results.json"))["time"]
     assert t_end > 30.0 and not np.any(kin.load_events(a)["kind"] == 0)

@@ -1,0 +1,123 @@
+{
+ "status": "proposed",
+ "approved": false,
+ "approved_by": null,
+ "approved_on": null,
+ "created": "2026-12-28T18:28:48",
+ "git_commit": "7fde06114cdb04c10a9d2527b1ce0ad590265cc9",
+ "criteria": {
+  "version": "2026-12-28 scope A",
+  "rho": 0.005,
+  "temperature": 1.0,
+  "dt": 5e-05,
+  "N_production": 1000,
+  "models": [
+   "D2_dW6.5",
+   "D2_dW7",
+   "D2_dW8",
+   "D2_dW9",
+   "D3_dW6.5",
+   "D3_dW7",
+   "D3_dW8",
+   "D3_dW9",
+   "D4_dW6.5",
+   "D4_dW7",
+   "D4_dW8",
+   "D4_dW9"
+  ],
+  "observables": [
+   "D",
+   "eta",
+   "lambda"
+  ],
+  "bulk_viscosity": "not produced (desk assessment only)",
+  "precision": [
+   0.05,
+   0.025
+  ],
+  "kinetics": [
+   "kf_stable",
+   "kb_stable",
+   "p_stable"
+  ],
+  "kinetics_precision": [
+   0.05,
+   0.05
+  ],
+  "replicas": 8,
+  "min_replicas": 6,
+  "protocol": "as the Stage-2 pilots (Langevin prep gamma 1, NVE equilibration, NVE production; no velocity rescaling, which would break the canonical replica ensemble)",
+  "size_models": [
+   "D2_dW7",
+   "D3_dW7",
+   "D4_dW7"
+  ],
+  "size_test_N": 8000,
+  "size_trend_N": [
+   2000,
+   4096
+  ],
+  "size_replicas": 8,
+  "size_margin": {
+   "D": 0.05,
+   "kf_all": 0.05,
+   "eta": 0.1,
+   "lambda": 0.1,
+   "kf_stable": 0.1,
+   "kb_stable": 0.1,
+   "p_stable": 0.1,
+   "K": 0.1
+  },
+  "barrier_margin": 0.05,
+  "composition_margin": 0.05,
+  "family_alpha": 0.05,
+  "power_z": 0.84,
+  "tail": {
+   "factor": 10.0,
+   "min_lag": 1000.0,
+   "max_run_fraction": 0.05,
+   "z": 2.576,
+   "fraction_of_target": 0.5
+  },
+  "extension": {
+   "safety": 1.2,
+   "min_factor": 1.25,
+   "max_factor": 4.0
+  },
+  "max_core_hours_per_replica": 600.0,
+  "max_rounds_per_phase": 4
+ },
+ "t_phase1": {
+  "D2_dW6.5:1000": 42000.0,
+  "D2_dW7:1000": 52000.0,
+  "D2_dW8:1000": 74194.89695652176,
+  "D2_dW9:1000": 209442.48525252525,
+  "D3_dW6.5:1000": 42000.0,
+  "D3_dW7:1000": 62865.0052,
+  "D3_dW8:1000": 72727.27272727272,
+  "D3_dW9:1000": 182601.12022857144,
+  "D4_dW6.5:1000": 61835.0052,
+  "D4_dW7:1000": 71078.48019999999,
+  "D4_dW8:1000": 113826.9177,
+  "D4_dW9:1000": 229989.1427,
+  "D2_dW7:8000": 66439.32246038526,
+  "D3_dW7:8000": 23070.567561804542,
+  "D4_dW7:8000": 70622.72035823892
+ },
+ "totals": {
+  "production_phase1": 2343.945142360722,
+  "production_phase2": 3748.863647133294,
+  "size": 2853.624062580265,
+  "pilots_reused": 2851.2277731190184,
+  "campaign": 6602.4877097135595
+ },
+ "totals_upper": {
+  "production_phase1": 2348.397622600913,
+  "production_phase2": 5065.761968789673,
+  "size": 4939.6262316136435,
+  "pilots_reused": 2851.2277731190184,
+  "campaign": 10005.388200403317
+ },
+ "plan": "pipeline/results/stage3/plan.md",
+ "note": "approval freezes the criteria: set approved = true (with approved_by / approved_on) only after reviewing plan.md; stage3.py prepare refuses an unapproved plan"
+}

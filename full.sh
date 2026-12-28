@@ -17,6 +17,10 @@
 #     ./full.sh submit-s2                 # Stage 2 MD pilots at the approved production density
 #     ./full.sh extend-s2                 # more rounds of pilot extension (after submit-s2 stopped)
 #     ./full.sh status-s2 | collect-s2 | gate-s2 [--write] | cancel-s2
+#     ./full.sh submit-s3                 # Stage 3 production, phase 1 (needs the APPROVED plan
+#                                         # pipeline/gates/stage3_plan.json); stops after phase 1
+#     ./full.sh extend-s3 2               # phase 2 (to 2.5 %), after reviewing phase 1
+#     ./full.sh status-s3 | collect-s3 | cancel-s3
 #
 # submit-s1 sends one chain of jobs and returns at once:
 #   1. the build of patchy_md on a compute node (BUILD_PARTITION, BUILD_CPUS,
@@ -65,6 +69,8 @@ S1="$PATCHY_RUNS/stage1"
 S2="$PATCHY_RUNS/stage2"
 RESULTS="$here/pipeline/results/stage1"
 RESULTS2="$here/pipeline/results/stage2"
+S3="$PATCHY_RUNS/stage3"
+RESULTS3="$here/pipeline/results/stage3"
 
 # Python packages the stage drivers and the verification need beyond numpy:
 # pytest (required) and matplotlib (the figures; skipped without it). Tried
@@ -361,6 +367,95 @@ copy_results2() {
     echo "results copied to pipeline/results/stage2 (commit them: scratch is cleaned)"
 }
 
+# Stage 3 (2026-12-28, scope A): production of D, eta, lambda and the reaction
+# kinetics of all 12 models (rho* = 0.005, T* = 1, dt* = 5e-5, N = 1000,
+# 8 replicas; the Stage-2 pilots are copied and continued) plus the size
+# comparison N = 8000 of D2/D3/D4_dW7. Phase 1 to 5 %, up to MAX_ROUNDS
+# extension rounds, collect; the chain STOPS there for review. extend-s3 2
+# runs phase 2 (to 2.5 %). Needs the approved plan pipeline/gates/stage3_plan.json
+# (criteria: pipeline/patchy/plan3.py) and the Stage-2 closure gates/stage2.json.
+s3_launch() {  # s3_launch PHASE FIRST_ROUND (1 0: prepare and submit phase 1)
+    python_ok || exit 1
+    command -v cargo > /dev/null || { echo "full.sh: no cargo: run runs/setup.sh once (it installs Rust)" >&2; exit 1; }
+    local phase=$1 first=$2 opts jb jp jn sb
+    export MAX_ROUNDS=${MAX_ROUNDS:-4}
+    if [ "$first" -gt "$MAX_ROUNDS" ]; then
+        echo "full.sh: phase $phase already ran $MAX_ROUNDS rounds (max_rounds_per_phase of the plan)" >&2
+        exit 1
+    fi
+    mkdir -p "$S3/tasks/logs"
+    CARGO_NET_OFFLINE=false cargo fetch || { echo "full.sh: cargo fetch failed" >&2; exit 1; }
+    mapfile -t opts < <(common_opts)
+    if [ "$first" -eq 0 ]; then
+        python3 pipeline/stage3.py prepare > /dev/null || { echo "full.sh: stage3.py prepare failed (approved plan?)" >&2; exit 1; }
+        sb=$(python3 pipeline/stage3.py rerun p1) ||
+            { echo "full.sh: every phase-1 run is complete: ./full.sh extend-s3 1 continues" >&2; exit 1; }
+        grep "#SBATCH --time\|#SBATCH --array\|#SBATCH --cpus" "$sb"
+    else
+        python3 pipeline/stage3.py extend --phase "$phase" --campaign "p${phase}r${first}" --dry-run || exit 1
+    fi
+    jb=$(build_job) || exit 1
+    if [ "$first" -eq 0 ]; then
+        jp=$(sbatch --parsable --kill-on-invalid-dep=yes --dependency=afterok:"$jb" "$sb") ||
+            { scancel "$jb"; echo "full.sh: the phase-1 array was not accepted; build $jb cancelled" >&2; exit 1; }
+        jn=$(sbatch --parsable ${opts[@]+"${opts[@]}"} --partition="$PARTITION" --dependency=afterany:"$jp" \
+            --job-name=patchy_s3_next --time=04:00:00 --ntasks=1 --cpus-per-task=2 --mem-per-cpu=3900M \
+            --output="$S3/tasks/logs/next_%j.out" pipeline/slurm/stage3_next.sh run 1 1 0) ||
+            { scancel "$jb" "$jp"; echo "full.sh: the follow-up job was not accepted; build and array cancelled" >&2; exit 1; }
+        echo "$(date +%FT%T) submit-s3: build $jb, phase 1 $jp, follow-up $jn, rounds 1-$MAX_ROUNDS (commit $(git rev-parse --short HEAD))" |
+            tee -a "$S3/tasks/launch.log"
+    else
+        jn=$(sbatch --parsable ${opts[@]+"${opts[@]}"} --partition="$PARTITION" --kill-on-invalid-dep=yes \
+            --dependency=afterok:"$jb" --job-name=patchy_s3_next --time=04:00:00 --ntasks=1 --cpus-per-task=2 \
+            --mem-per-cpu=3900M --output="$S3/tasks/logs/next_%j.out" pipeline/slurm/stage3_next.sh extend "$phase" "$first") ||
+            { scancel "$jb"; echo "full.sh: the extension job was not accepted; build $jb cancelled" >&2; exit 1; }
+        echo "$(date +%FT%T) extend-s3: build $jb, phase $phase rounds $first-$MAX_ROUNDS from job $jn (commit $(git rev-parse --short HEAD))" |
+            tee -a "$S3/tasks/launch.log"
+    fi
+    echo "follow: ./full.sh status-s3; the plan of each round is in $S3/tasks/logs/next_*.out"
+}
+
+extend_s3() {  # extend_s3 PHASE
+    local phase=${1:-2} first=1 f n
+    [ -f "$S3/tasks/p1.tsv" ] || { echo "full.sh: no Stage 3 runs under $S3: ./full.sh submit-s3" >&2; exit 1; }
+    [[ $phase =~ ^[12]$ ]] || { echo "full.sh: extend-s3 1 | 2" >&2; exit 1; }
+    for f in "$S3"/tasks/p"${phase}"r*.tsv; do
+        n=${f##*/p${phase}r}
+        n=${n%.tsv}
+        [[ $n =~ ^[0-9]+$ ]] && [ "$n" -ge "$first" ] && first=$((n + 1))
+    done
+    s3_launch "$phase" "$first"
+}
+
+S3_JOBS='^(patchy_s3_next|patchy_p[12](r[0-9]+)?(_rerun)?)$'
+cancel_s3() {
+    local ids
+    ids=$(squeue --me -h -o "%i %j" | awk -v re="$S3_JOBS" '$2 ~ re {print $1}')
+    if [ -z "$ids" ]; then echo "no Stage 3 jobs queued"; return; fi
+    echo "cancelling: $(echo "$ids" | tr '\n' ' ')"
+    # shellcheck disable=SC2086
+    scancel $ids
+}
+
+status_s3() {
+    if [ -d "$S3/tasks" ]; then python3 pipeline/stage3.py status; else echo "no stage 3 under $S3"; fi
+    [ -f "$S3/tasks/launch.log" ] && { echo; tail -5 "$S3/tasks/launch.log"; }
+    if command -v squeue > /dev/null; then
+        echo
+        squeue --me --format="%.18i %.20j %.8T %.10M %.10l %R"
+    fi
+}
+
+collect_s3() {
+    python3 pipeline/stage3.py collect || exit 1
+    mkdir -p "$RESULTS3/latest"
+    local f
+    for f in report.md summary.json; do
+        [ -f "$S3/$f" ] && cp "$S3/$f" "$RESULTS3/latest/"
+    done
+    echo "results copied to pipeline/results/stage3/latest (commit them: scratch is cleaned)"
+}
+
 case ${1:-} in
     submit-s1) shift; submit_s1 "$@" ;;
     resume-s1) resume_s1 ;;
@@ -376,9 +471,15 @@ case ${1:-} in
     cancel-s2) cancel_s2 ;;
     collect-s2) python3 pipeline/stage2.py collect && copy_results2 ;;
     gate-s2) shift; mkdir -p "$S2"; python3 pipeline/stage2.py gate "$@" | tee "$S2/gate_evaluation.txt"; copy_results2 ;;
+    submit-s3) s3_launch 1 0 ;;
+    extend-s3) shift; extend_s3 "$@" ;;
+    status-s3) status_s3 ;;
+    cancel-s3) cancel_s3 ;;
+    collect-s3) collect_s3 ;;
     *)
         echo "usage: ./full.sh submit-s1 | resume-s1 | extend-s1 | dry-s1 | status-s1 | cancel-s1 | collect-s1 | gate-s1 [--write]" >&2
         echo "       ./full.sh submit-s2 | extend-s2 | status-s2 | cancel-s2 | collect-s2 | gate-s2 [--write]" >&2
+        echo "       ./full.sh submit-s3 | extend-s3 [1|2] | status-s3 | cancel-s3 | collect-s3" >&2
         exit 1
         ;;
 esac

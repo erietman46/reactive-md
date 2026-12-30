@@ -19,11 +19,12 @@ def test_criteria_are_the_proposed_scope_a_values():
     refused by stage3.py once the plan is approved: require_plan compares
     them with the approved gate)."""
     c = plan3.CRITERIA3
-    assert c["version"] == "2026-12-28 scope A"
+    assert c["version"] == "2026-12-30 scope A, option B"
     assert (c["rho"], c["temperature"], c["dt"], c["N_production"]) == (0.005, 1.0, 5e-5, 1000)
     assert c["models"] == [f"D{d}_dW{w}" for d in (2, 3, 4) for w in ("6.5", "7", "8", "9")]
     assert c["observables"] == ["D", "eta", "lambda"] and "eta_bulk" not in c["observables"]
-    assert c["precision"] == [0.05, 0.025] and c["kinetics_precision"] == [0.05, 0.05]
+    assert c["precision"] == [0.05, 0.015] and c["kinetics_precision"] == [0.05, 0.05]
+    assert (c["power_z"], c["size_power_z"]) == (1.2816, 0.84)
     assert (c["replicas"], c["min_replicas"], c["size_replicas"]) == (8, 6, 8)
     assert c["size_models"] == ["D2_dW7", "D3_dW7", "D4_dW7"] and c["size_test_N"] == 8000
     assert c["size_margin"] == {"D": 0.05, "kf_all": 0.05, "eta": 0.10, "lambda": 0.10, "kf_stable": 0.10,
@@ -168,16 +169,39 @@ def test_barrier_test_verdicts():
 
 
 def test_barrier_precision_for_80pct_power():
-    assert plan3.barrier_se_needed(0.05) == pytest.approx(0.0150, abs=5e-4)
-    # at the 2.5 % target only a margin of about +-8 % has 80 % power
-    assert 0.05 * 0.025 / plan3.barrier_se_needed(0.05) == pytest.approx(0.083, abs=0.005)
+    """Two one-sided tests: 80 % power at zero true change needs z = 1.28,
+    i.e. ~1.27 % per state (normal approximation); 1.5 % gives ~59 %."""
+    assert plan3.barrier_se_needed(0.05) == pytest.approx(0.0127, abs=2e-4)
+    assert plan3.barrier_power(plan3.barrier_se_needed(0.05)) == pytest.approx(0.80, abs=0.005)
+    assert plan3.barrier_power(0.015) == pytest.approx(0.59, abs=0.01)
+    assert plan3.barrier_power(0.015, delta=0.02) < plan3.barrier_power(0.015)
+
+
+def test_simulated_power_of_the_barrier_test_itself():
+    """barrier_test with 8 replicas per barrier and errors estimated from the
+    replicas, true change 0: ~59 % equivalent at 1.5 % per state, ~80 % at
+    1.24 % (the numbers quoted in the plan)."""
+    rng = np.random.default_rng(11)
+
+    def power(sigma, sims=3000, n=8):
+        ok = 0
+        for _ in range(sims):
+            pts = []
+            for w in plan3.BARRIERS:
+                y = 1 + sigma * math.sqrt(n) * rng.standard_normal(n)
+                pts.append((w, {"value": y.mean(), "sem": y.std(ddof=1) / math.sqrt(n), "dof": n - 1}))
+            ok += plan3.barrier_test(pts, 0.05)["verdict"] == "equivalent"
+        return ok / sims
+
+    assert power(0.015) == pytest.approx(0.59, abs=0.035)
+    assert power(0.0124) == pytest.approx(0.80, abs=0.03)
 
 
 def test_size_targets_split_the_pair_error_at_least_cost():
     tg = plan3.size_targets()
     assert "K" not in tg and "kb_all" not in tg
     for q, (s, b) in tg.items():
-        pair = plan3.pair_se_needed(plan3.CRITERIA3["size_margin"][q], dof=14)
+        pair = plan3.pair_se_needed(plan3.CRITERIA3["size_margin"][q], dof=14, z=0.84)
         assert math.hypot(s, b) == pytest.approx(pair)
         if q in plan3.COLLECTIVE:
             assert b ** 2 / s ** 2 == pytest.approx(math.sqrt(8))
@@ -214,9 +238,26 @@ def test_budget_from_the_committed_stage2_summary():
     t = plan3.budget_totals(b)
     assert len(b["rows"]) == 12 and len(b["size_rows"]) == 3
     assert t["campaign"] == pytest.approx(t["production_phase2"] + t["size"])
-    assert 5000 < t["campaign"] < 8000  # 6,602 when the plan was written
+    assert 9000 < t["campaign"] < 12000  # 10,488 for option B (1.5 % in phase 2) when approved
     for r in b["rows"]:
         assert r["phase2"]["t"] >= r["phase1"]["t"] >= r["t_pilot"]
         assert r["replicas"] == (6 if r["model"] == "D4_dW7" else 8)
     up = plan3.budget_totals(plan3.plan_budget(s, inflate=plan3.UPPER_FACTOR))
     assert up["campaign"] > t["campaign"]
+
+
+def test_a_phase_that_is_not_approved_is_refused(tmp_path, monkeypatch):
+    import argparse
+    import stage3
+    g = {"criteria": json.loads(json.dumps(plan3.CRITERIA3)), "approved": True, "approved_phases": [1]}
+    p = tmp_path / "plan.json"
+    p.write_text(json.dumps(g))
+    monkeypatch.setitem(stage3._OVERRIDE, "plan", str(p))
+    a = argparse.Namespace(allow_unapproved=False)
+    assert stage3.require_plan(a, 1)["approved"]
+    with pytest.raises(SystemExit, match="phase 2 is not approved"):
+        stage3.require_plan(a, 2)
+    g["criteria"]["precision"] = [0.05, 0.025]
+    p.write_text(json.dumps(g))
+    with pytest.raises(SystemExit, match="frozen"):
+        stage3.require_plan(a, 1)

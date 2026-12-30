@@ -64,11 +64,13 @@ COLLECTIVE = ("eta", "lambda")
 GK_T_POWER = {"eta": 1, "lambda": 2, "eta_V": 1}
 
 CRITERIA3 = {
-    "version": "2026-12-28 scope A",
+    "version": "2026-12-30 scope A, option B",
     "rho": 0.005, "temperature": 1.0, "dt": 5e-5, "N_production": 1000, "models": list(MODELS),
     "observables": list(OBSERVABLES), "bulk_viscosity": "not produced (desk assessment only)",
     # relative standard error of the T = 1 estimate: phase 1, phase 2
-    "precision": [0.05, 0.025],
+    # (option B, approved 2026-12-30: 1.5 % in phase 2; the barrier test then
+    # has ~59 % power at +-5 %, 80 % needs ~1.24 %: decided at the phase-1 review)
+    "precision": [0.05, 0.015],
     # lasting-dimer kinetics (rates of all committed bonds come with < 1 %)
     "kinetics": list(KINETICS), "kinetics_precision": [0.05, 0.05],
     "replicas": 8, "min_replicas": 6,
@@ -88,7 +90,16 @@ CRITERIA3 = {
     # barrier dependence within a family: total change over dW 6.5 -> 9
     "barrier_margin": 0.05,
     "composition_margin": 0.05, "family_alpha": 0.05,
-    "power_z": 0.84,  # 80 % power in the precision needed for an equivalence test
+    # 80 % power of a two one-sided equivalence test at zero true difference
+    # needs margin = (t_0.95 + z_0.90) SE: z = 1.2816. The 0.84 used until
+    # 2026-12-30 (Stage 1, Stage 2 and the first Stage-3 plan) is the one-sided
+    # value and gives ~60 % (checked by simulation of barrier_test).
+    "power_z": 1.2816,
+    # the size comparison keeps its budgeted lengths (z 0.84, ~60 % power
+    # within its margins): the project lead put precision of the barrier
+    # comparison before an extensive finite-size campaign; persisting size
+    # effects lead to targeted proposals after phase 1
+    "size_power_z": 0.84,
     "tail": {"factor": 10.0, "min_lag": 1000.0, "max_run_fraction": 0.05, "z": 2.576, "fraction_of_target": 0.5},
     "extension": {"safety": 1.2, "min_factor": 1.25, "max_factor": 4.0},
     "max_core_hours_per_replica": 600.0, "max_rounds_per_phase": 4,
@@ -237,8 +248,9 @@ def compare(a, b, margin):
 
 
 def pair_se_needed(margin, dof=10, z=None):
-    """Combined relative SE of a pair that gives ~80 % power to show
-    equivalence within margin when the true difference is 0."""
+    """Combined relative SE of a pair for which a two one-sided test shows
+    equivalence within margin with power 2 Phi(z) - 1 when the true
+    difference is 0 (z = power_z 1.2816: 80 %; z = 0.84: ~60 %)."""
     z = CRITERIA3["power_z"] if z is None else z
     return margin / (gate1.t_quantile(0.95, dof) + z)
 
@@ -453,12 +465,25 @@ def barrier_test(points, margin=None):
             "verdict": pair_verdict if nonlinear else iv["verdict"], "margin": margin}
 
 
-def barrier_se_needed(margin, barriers=BARRIERS, dof=20, z=None):
-    """Per-state relative SE that gives ~80 % power to the trend test."""
+def barrier_se_needed(margin, barriers=BARRIERS, dof=18, z=None):
+    """Per-state relative SE that gives the trend test (TOST on the total
+    change) power 2 Phi(z) - 1 at zero true change; dof 18 is the
+    Satterthwaite dof of the trend with 8 replicas per barrier (17.8)."""
     z = CRITERIA3["power_z"] if z is None else z
     x = np.asarray(barriers, float)
     lever = (x.max() - x.min()) / math.sqrt(np.sum((x - x.mean()) ** 2))
     return margin / ((gate1.t_quantile(0.95, dof) + z) * lever)
+
+
+def barrier_power(sigma, margin=None, delta=0.0, barriers=BARRIERS, dof=18):
+    """Normal-approximation power of the trend equivalence test with a
+    per-state relative SE sigma, true total change delta (relative)."""
+    margin = CRITERIA3["barrier_margin"] if margin is None else margin
+    x = np.asarray(barriers, float)
+    se = sigma * (x.max() - x.min()) / math.sqrt(np.sum((x - x.mean()) ** 2))
+    t = gate1.t_quantile(0.95, dof)
+    phi = lambda z: 0.5 * (1 + math.erf(z / math.sqrt(2)))  # noqa: E731
+    return max(0.0, phi((margin - delta) / se - t) + phi((margin + delta) / se - t) - 1)
 
 
 # ------------------------------------------------------------------ adaptive extension
@@ -642,7 +667,8 @@ def size_targets(crit=None, n_small=None, n_big=None):
     for q in SIZE_QUANTITIES:
         if q == "K":
             continue  # MC (Stage 1) settles the N dependence of K; MD reported
-        pair = pair_se_needed(crit["size_margin"][q], dof=2 * crit["size_replicas"] - 2)
+        pair = pair_se_needed(crit["size_margin"][q], dof=2 * crit["size_replicas"] - 2,
+                              z=crit.get("size_power_z", crit["power_z"]))
         r = math.sqrt(n_big / n_small) if q in COLLECTIVE else 1.0
         tg[q] = (pair / math.sqrt(1 + r), pair * math.sqrt(r / (1 + r)))
     return tg

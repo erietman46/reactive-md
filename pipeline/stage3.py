@@ -430,8 +430,9 @@ def campaign_states(crit):
     return out
 
 
-def require_plan(a):
-    """Stage 2 closed and the Stage-3 plan approved with the criteria of this code."""
+def require_plan(a, phase=1):
+    """Stage 2 closed and the Stage-3 plan approved, for this phase, with the
+    criteria of this code."""
     if not os.path.exists(GATE2) or io.read_json(GATE2).get("status") != "closed-unresolved":
         raise SystemExit("Stage 2 is not closed: python3 pipeline/stage2.py close --write (then commit)")
     path = _plan_path()
@@ -444,6 +445,10 @@ def require_plan(a):
     if not p.get("approved") and not getattr(a, "allow_unapproved", False):
         raise SystemExit("the Stage-3 plan is not approved (gates/stage3_plan.json \"approved\": false); "
                          "review pipeline/results/stage3/plan.md first")
+    if p.get("approved") and phase not in p.get("approved_phases", []) and not getattr(a, "allow_unapproved", False):
+        raise SystemExit(f"phase {phase} is not approved (gates/stage3_plan.json approved_phases "
+                         f"{p.get('approved_phases')}): it needs the project lead's approval after the "
+                         "phase-1 review")
     return p
 
 
@@ -453,21 +458,41 @@ def plan_document(summary, db, crit):
     b = plan3.plan_budget(summary, crit)
     bu = plan3.plan_budget(summary, crit, inflate=plan3.UPPER_FACTOR)
     tot, totu = plan3.budget_totals(b), plan3.budget_totals(bu)
-    # options: the barrier test demonstrable at +-5 %, a +-5 % size test of eta and lambda
-    cb = json.loads(json.dumps(crit))
+    # options: the phase-2 precision of 80 % power at +-5 %, other phase-2
+    # targets, a +-5 % size test of eta and lambda
     se5 = plan3.barrier_se_needed(crit["barrier_margin"])
-    cb["precision"] = [crit["precision"][0], round(se5, 4)]
-    tb = plan3.budget_totals(plan3.plan_budget(summary, cb))
+    alt = {}
+    for prec in (0.025, crit["precision"][1], round(se5, 4), 0.0124):
+        cb = json.loads(json.dumps(crit))
+        cb["precision"] = [crit["precision"][0], prec]
+        alt[f"{prec:g}"] = {"precision_phase2": prec, "power_analytic": plan3.barrier_power(prec),
+                            "totals": plan3.budget_totals(plan3.plan_budget(summary, cb)),
+                            "totals_upper": plan3.budget_totals(plan3.plan_budget(summary, cb,
+                                                                                  inflate=plan3.UPPER_FACTOR))}
+    tb = alt[f"{round(se5, 4):g}"]["totals"]
+    # slow chemistry: production per replica if half of the pilot variance of
+    # the driving transport coefficient relaxed with tau_chem (OU time average)
+    slow = []
+    for r in b["rows"]:
+        p2 = r["phase2"]
+        q = p2["driver"]
+        t_half = None
+        if q in plan3.OBSERVABLES:
+            r8 = r["c"][q] / math.sqrt(r["replicas"] * r["t_pilot"])
+            t_half = plan3.time_for(r8, p2["targets"][q], r["t_pilot"], r["tau_chem"], 0.5, 1e9)
+        slow.append({"model": r["model"], "t": p2["t"], "driver": q, "t_slow_half": t_half})
     cs = json.loads(json.dumps(crit))
     cs["size_margin"]["eta"] = cs["size_margin"]["lambda"] = 0.05
     ts = plan3.budget_totals(plan3.plan_budget(summary, cs))
     bulk = plan3.bulk_assessment(summary, db, theory, io.model)
     return {"criteria": crit, "budget": b, "budget_upper": bu, "totals": tot, "totals_upper": totu,
+            "phase2_alternatives": alt, "slow_sensitivity": slow,
             "options": {"barrier_5pct": {"precision_phase2": se5, "totals": tb},
                         "size_5pct_eta_lambda": {"totals": ts}},
             "barrier_supported_margin_at_target": {
                 "precision": crit["precision"][1],
-                "margin_80pct_power": crit["precision"][1] / se5 * crit["barrier_margin"]},
+                "margin_80pct_power": crit["precision"][1] / se5 * crit["barrier_margin"],
+                "power_at_target": plan3.barrier_power(crit["precision"][1])},
             "bulk": bulk, "t_phase1": {f"{r['model']}:{r['N']}": r["phase1"]["t"] for r in b["rows"] + b["size_rows"]},
             "summary2": {"time": summary.get("time"), "git_commit": summary.get("git_commit")}}
 
@@ -508,6 +533,34 @@ def cmd_plan(a):
         with open(gp, "w") as f:
             json.dump(g, f, indent=1)
         print(f"-> {gp} (approved: false)")
+    return 0
+
+
+def cmd_approve(a):
+    """Record the project lead's approval in gates/stage3_plan.json (the
+    criteria must equal CRITERIA3) and add the decision to plan.md."""
+    gp = _plan_path()
+    g = io.read_json(gp)
+    if g.get("criteria") != _criteria():
+        raise SystemExit(f"{gp} was written with other criteria: python3 pipeline/stage3.py plan --write-gate first")
+    phases = sorted(set(g.get("approved_phases", []) + a.phases))
+    g.update({"status": "approved", "approved": True, "approved_by": a.by,
+              "approved_on": a.on or time.strftime("%Y-%m-%d"), "option": a.option, "approved_phases": phases,
+              "approval_note": a.note or "", "approval_git_commit": wf.git_commit()})
+    g.setdefault("approval_history", []).append({k: g[k] for k in ("approved_by", "approved_on", "option",
+                                                                   "approved_phases", "approval_note")})
+    with open(gp, "w") as f:
+        json.dump(g, f, indent=1)
+    P = plan_document(io.read_json(_summary2_path(a)), io.load_db(), _criteria())
+    P["approval"] = {"approved_by": a.by, "approved_on": g["approved_on"], "option": a.option,
+                     "approved_phases": phases, "note": a.note or ""}
+    out_dir = _OVERRIDE.get("results", RESULTS3)
+    os.makedirs(out_dir, exist_ok=True)
+    with open(os.path.join(out_dir, "plan.md"), "w") as f:
+        f.write(write_plan_md(P))
+    with open(os.path.join(out_dir, "plan.json"), "w") as f:
+        json.dump(P, f, indent=1, default=float)
+    print(f"{gp}: approved by {a.by} ({g['approved_on']}), option {a.option}, phases {phases}")
     return 0
 
 
@@ -849,7 +902,7 @@ def cmd_extend(a):
     """One adaptive round of a phase: every finished campaign state whose
     estimates miss the phase targets (plan3.needs; size states: the size
     targets) is lengthened on all replicas, within the per-replica budget."""
-    require_plan(a)
+    require_plan(a, a.phase)
     crit = _criteria()
     db = io.load_db()
     raws, slopes, unfinished = analyse_campaign(db, crit)
@@ -1130,6 +1183,12 @@ def main(argv=None):
     p.add_argument("--allow-unapproved", action="store_true", help="local tests only")
     p = sub.add_parser("rerun", parents=[common])
     p.add_argument("campaign")
+    p = sub.add_parser("approve", help="record the approval of the plan (gates/stage3_plan.json)")
+    p.add_argument("--by", required=True)
+    p.add_argument("--on", default=None, help="date (default today)")
+    p.add_argument("--option", required=True)
+    p.add_argument("--phases", type=int, nargs="+", required=True)
+    p.add_argument("--note", default=None)
     p = sub.add_parser("status", parents=[common])
     p.add_argument("--resubmit", action="store_true")
     p = sub.add_parser("run-local")
@@ -1160,7 +1219,7 @@ def main(argv=None):
     if a.summary:
         _OVERRIDE["summary"] = a.summary
     return {"reference": cmd_reference, "prepare-validation": cmd_prepare_validation, "plan": cmd_plan,
-            "prepare": cmd_prepare, "extend": cmd_extend, "rerun": cmd_rerun, "status": cmd_status,
+            "prepare": cmd_prepare, "approve": cmd_approve, "extend": cmd_extend, "rerun": cmd_rerun, "status": cmd_status,
             "run-local": cmd_run_local, "collect": cmd_collect_production,
             "collect-validation": cmd_collect}[a.cmd](a)
 

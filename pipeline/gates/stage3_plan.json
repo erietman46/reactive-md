@@ -1,12 +1,12 @@
 {
- "status": "proposed",
- "approved": false,
- "approved_by": null,
- "approved_on": null,
- "created": "2026-12-28T18:28:48",
- "git_commit": "7fde06114cdb04c10a9d2527b1ce0ad590265cc9",
+ "status": "approved",
+ "approved": true,
+ "approved_by": "the project lead (in chat)",
+ "approved_on": "2026-12-30",
+ "created": "2026-12-30T09:10:02",
+ "git_commit": "7383093ab43b95e3a91d6f2645d279b4423a50b8",
  "criteria": {
-  "version": "2026-12-28 scope A",
+  "version": "2026-12-30 scope A, option B",
   "rho": 0.005,
   "temperature": 1.0,
   "dt": 5e-05,
@@ -33,7 +33,7 @@
   "bulk_viscosity": "not produced (desk assessment only)",
   "precision": [
    0.05,
-   0.025
+   0.015
   ],
   "kinetics": [
    "kf_stable",
@@ -71,7 +71,8 @@
   "barrier_margin": 0.05,
   "composition_margin": 0.05,
   "family_alpha": 0.05,
-  "power_z": 0.84,
+  "power_z": 1.2816,
+  "size_power_z": 0.84,
   "tail": {
    "factor": 10.0,
    "min_lag": 1000.0,
@@ -106,18 +107,35 @@
  },
  "totals": {
   "production_phase1": 2343.945142360722,
-  "production_phase2": 3748.863647133294,
+  "production_phase2": 7634.311255524359,
   "size": 2853.624062580265,
   "pilots_reused": 2851.2277731190184,
-  "campaign": 6602.4877097135595
+  "campaign": 10487.935318104624
  },
  "totals_upper": {
   "production_phase1": 2348.397622600913,
-  "production_phase2": 5065.761968789673,
+  "production_phase2": 12251.269730878472,
   "size": 4939.6262316136435,
   "pilots_reused": 2851.2277731190184,
-  "campaign": 10005.388200403317
+  "campaign": 17190.895962492115
  },
  "plan": "pipeline/results/stage3/plan.md",
- "note": "approval freezes the criteria: set approved = true (with approved_by / approved_on) only after reviewing plan.md; stage3.py prepare refuses an unapproved plan"
+ "note": "approval freezes the criteria: set approved = true (with approved_by / approved_on) only after reviewing plan.md; stage3.py prepare refuses an unapproved plan",
+ "option": "B",
+ "approved_phases": [
+  1
+ ],
+ "approval_note": "Phase-2 target 1.5 % per state on D, eta and lambda as approved; the power check found that 1.5 % gives about 59 % power for the +-5 % barrier test, not 80 % (80 % needs about 1.24 %), so the phase-2 target is confirmed at the phase-1 review. Primary objective: the influence of the barrier height on transport at constant equilibrium; precision before an extensive finite-size campaign (option C not approved; targeted size runs are proposed if needed). After phase 1: reassess achieved precision, chemical equilibration, finite-size differences, transport convergence and the remaining cost. No bulk-viscosity production.",
+ "approval_git_commit": "7383093ab43b95e3a91d6f2645d279b4423a50b8",
+ "approval_history": [
+  {
+   "approved_by": "the project lead (in chat)",
+   "approved_on": "2026-12-30",
+   "option": "B",
+   "approved_phases": [
+    1
+   ],
+   "approval_note": "Phase-2 target 1.5 % per state on D, eta and lambda as approved; the power check found that 1.5 % gives about 59 % power for the +-5 % barrier test, not 80 % (80 % needs about 1.24 %), so the phase-2 target is confirmed at the phase-1 review. Primary objective: the influence of the barrier height on transport at constant equilibrium; precision before an extensive finite-size campaign (option C not approved; targeted size runs are proposed if needed). After phase 1: reassess achieved precision, chemical equilibration, finite-size differences, transport convergence and the remaining cost. No bulk-viscosity production."
+  }
+ ]
 }

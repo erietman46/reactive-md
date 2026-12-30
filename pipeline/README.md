@@ -276,9 +276,10 @@ D3/ΔW = 7 at ρ = 0.01). Fig. 5b shows k(L).
 D, η, λ and the reaction kinetics of all 12 models at ρ* = 0.005, T* = 1,
 Δt* = 5·10⁻⁵, N = 1000, potentials unchanged; no bulk-viscosity production.
 The plan with criteria and budget is `results/stage3/plan.md` (from
-`patchy/plan3.py`, pinned by `tests/test_stage3_plan.py`). Nothing runs
-before `gates/stage3_plan.json` is approved (`prepare` and `extend` refuse
-otherwise; once approved, a change of `CRITERIA3` is refused too).
+`patchy/plan3.py`, pinned by `tests/test_stage3_plan.py`). **Approved
+2026-12-30: option B, phase 1 only** (`stage3.py approve` records it in
+`gates/stage3_plan.json`, `approved_phases`). `prepare` and `extend` refuse a
+phase that is not approved, and any change of `CRITERIA3` after approval.
 
 On the cluster, after approval: `./full.sh submit-s3` (phase 1: prepare,
 array, follow-up jobs; stops after phase 1), then review
@@ -310,7 +311,9 @@ python3 pipeline/stage3.py collect
   any run/τ_chem. Temperature control variate ȳ − b(T̄ − 1), unbiased for
   any b, b common to a family; Green-Kubo prefactors at the replica
   temperature; composition covariate f − f_MC (secondary).
-* **Adaptive extension**: phase 1 to 5 %, phase 2 to 2.5 % (kinetics 5 %),
+* **Adaptive extension**: phase 1 to 5 %, phase 2 to 1.5 % (option B;
+  kinetics 5 %; the target is confirmed at the phase-1 review, since 1.5 %
+  gives the ±5 % barrier test ~59 % power and 80 % needs ~1.24 %),
   with the slow composition part of the variance decaying as an
   Ornstein-Uhlenbeck time average with the measured τ_chem, a slow-tail test
   of every Green-Kubo integral, ≤ 600 core-hours per replica, ≤ 4 rounds per
@@ -321,7 +324,8 @@ python3 pipeline/stage3.py collect
 * **Analyses** (`collect` → `stage3/report.md`): MD vs MC composition with
   Holm's correction and pooled equivalence; k_f, k_b, lasting probability,
   lifetimes, τ_chem; barrier trend per family with a ±5 % equivalence
-  margin (insignificance is reported as inconclusive, never as no effect);
+  margin (power from a simulation of the test itself, plan section 6;
+  insignificance is reported as inconclusive, never as no effect);
   theory comparison (Chapman–Enskog, Eucken, Butler–Brokaw; the project's own
   predictions from `models/analytical_predictions.json` when supplied);
   composition, well-depth and chemical-timescale influences separately.

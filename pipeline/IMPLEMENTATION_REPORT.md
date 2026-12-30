@@ -379,7 +379,8 @@ vs 8000, Holm-corrected composition tests, barrier-equivalence tests within
 ±5 % per family. Budget: 6,602 new core-hours (upper estimate 10,005), the
 longest replica ≈ 250 h. With 2.5 % per state the barrier test has 80 %
 power only for margins of ≈ ±8 %; powering it for ±5 % needs ≈ 1.5 % per
-state, 10,488 core-hours (option B in the plan). Bulk viscosity: desk
+state, 10,488 core-hours (option B in the plan). [Corrected 2026-12-30,
+below: 1.5 % gives ~59 % power, 80 % needs ~1.24 %.] Bulk viscosity: desk
 assessment only; the Mandelstam-Leontovich prediction truncated at the
 Green-Kubo cut fits the preliminary values with slope 0.55 ± 0.04 and
 χ² = 39.2 / 19 (p ≈ 0.004), so it is not validated by them. Tested
@@ -387,6 +388,35 @@ locally: the estimators (`tests/test_stage3_plan.py`), a toy campaign
 end to end with the engine (`tests/test_stage3_campaign.py`), and the
 follow-up job chain with a stand-in sbatch (resubmission, extension, stop
 after phase 1, phase 2). Not tested: anything on DelftBlue.
+
+**Approval of Stage 3 (option B, phase 1 only) and a correction of the
+power calculation (2026-12-30).** The project lead approved option B
+(phase-2 target 1.5 % per state, intended for 80 % power of the ±5 % barrier
+test) and phase 1 only. Checking the assumptions before recording the
+approval showed an error in my power formula: the precision for "80 %
+power" used z = 0.84, the one-sided quantile, but an equivalence test (two
+one-sided tests) must clear both bounds, which needs z = 1.28 at zero true
+change. A simulation of `plan3.barrier_test` itself (8 replicas per barrier,
+errors estimated from the replicas, 20,000 data sets per cell) gives 59 %
+power at 1.5 % per state and 80 % at 1.24 % (normal approximation: 1.27 %);
+for a true change of 2 % (3 %) the power at 1.24 % is 56 % (35 %). The
+criteria now use z = 1.2816 for the barrier test (`power_z`); the phase-2
+target stays at the approved 1.5 % and is confirmed at the phase-1 review
+(80 % at 1.24 % would cost 14,460 instead of 10,488 core-hours). The size
+comparison keeps its budgeted lengths (`size_power_z` 0.84, ~60 % power
+within its margins), because the project lead put the precision of the
+barrier comparison before an extensive finite-size campaign. Phase 1 is
+the same under both targets: its lengths did not change. The same z = 0.84
+was used for the "80 % power" run lengths of Stage 1 (`report1`) and
+Stage 2 (`pilot2.POWER_Z`); both stages are closed and are left as they
+are. Power only sets how likely a run is to reach a verdict, so no Stage-1
+or Stage-2 verdict changes. Also found in the simulation: when the
+straight-line fit is rejected at p < 0.01 the test switches to pairwise
+comparisons, and with estimated errors that happens in ~3 % of data sets
+without any curvature (nominally 1 %). Approval is recorded with
+`stage3.py approve` (`approved_phases`); `extend --phase 2` refuses until
+phase 2 is approved. Tests: `tests/test_stage3_plan.py` (simulated power,
+the phase gate).
 
 Test change (2026-12-28):
 `test_engine_integration.py::test_a_cancelled_run_is_analysed_at_its_last_checkpoint`

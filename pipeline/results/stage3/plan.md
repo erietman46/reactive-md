@@ -1,14 +1,18 @@
 # Stage 3 plan (scope A): production of D, eta, lambda and the reaction kinetics
 
-Generated from the Stage-2 summary of 2026-12-26T14:47:11 (commit `2a1d76e0d574c991697ffbfc5768615515b4e94b`). **Nothing has been submitted.** The plan becomes binding when `pipeline/gates/stage3_plan.json` is approved; the criteria are then frozen (pinned by `tests/test_stage3_plan.py`).
+Generated from the Stage-2 summary of 2026-12-26T14:47:11 (commit `2a1d76e0d574c991697ffbfc5768615515b4e94b`). The criteria are frozen on approval (pinned by `tests/test_stage3_plan.py`).
+
+## 0. Decision
+
+**Approved 2026-12-30 by the project lead (in chat): option B, phase 1 only.** Phase-2 target 1.5 % per state on D, eta and lambda as approved; the power check found that 1.5 % gives about 59 % power for the +-5 % barrier test, not 80 % (80 % needs about 1.24 %), so the phase-2 target is confirmed at the phase-1 review. Primary objective: the influence of the barrier height on transport at constant equilibrium; precision before an extensive finite-size campaign (option C not approved; targeted size runs are proposed if needed). After phase 1: reassess achieved precision, chemical equilibration, finite-size differences, transport convergence and the remaining cost. No bulk-viscosity production.
 
 ## 1. In short
 
 * All 12 models (D2, D3, D4 x barriers 6.5, 7, 8, 9) at rho* = 0.005, T* = 1.0, dt* = 5e-05, N = 1000, potentials unchanged; no bulk-viscosity production.
 * 8 independent replicas per state (D4_dW7: 6, the number of its Stage-1 MC states): the 4 Stage-2 pilots are copied and continued, the others start from further MC states with the identical protocol.
-* Phase 1 to 5.0 % relative standard error, then phase 2 to 2.5 % where it is not yet met, by lengthening the runs to what the measured errors require.
+* Phase 1 to 5.0 % relative standard error, then phase 2 to 1.5 % where it is not yet met, by lengthening the runs to what the measured errors require.
 * System size: N = 1000 against N = 8000 for one barrier per family, per observable, with predefined margins.
-* **Budget: 6,602 core-hours** of new simulation (upper estimate 10,005), reusing 2,851 core-hours of pilots. Longest single replica: 247 h (N = 8000); production: 102 h.
+* **Budget: 10,488 core-hours** of new simulation (upper estimate 17,191), reusing 2,851 core-hours of pilots. Longest single replica: 247 h (N = 8000); production: 152 h.
 
 ## 2. Stage 2 status
 
@@ -33,11 +37,12 @@ Stage 2 is closed as **unresolved** under its original 20-relaxation-time criter
 
 | criterion | value |
 |---|---|
-| precision (relative SE at T = 1) of D, eta, lambda | phase 1 5.0 %, phase 2 2.5 % |
+| precision (relative SE at T = 1) of D, eta, lambda | phase 1 5.0 %, phase 2 1.5 % |
 | precision of k_f, k_b, lasting probability (lasting dimers) | 5.0 % (the rates of all committed bonds come with < 1 %) |
 | replicas | 8 (at least 6) |
 | slow-tail test | lag max(10 t_cut, 1000), z > 2.576, > 50% of the target |
-| size test | N = 1000 vs 8000 (D2_dW7, D3_dW7, D4_dW7), 8 replicas at N = 8000; margins: D +-5%, kf_all +-5%, eta +-10%, lambda +-10%, kf_stable +-10%, kb_stable +-10%, p_stable +-10%, K +-10% |
+| size test | N = 1000 vs 8000 (D2_dW7, D3_dW7, D4_dW7), 8 replicas at N = 8000; margins: D +-5%, kf_all +-5%, eta +-10%, lambda +-10%, kf_stable +-10%, kb_stable +-10%, p_stable +-10%, K +-10%; lengths for ~60 % power (z 0.84), not enlarged |
+| barrier test power | z = 1.2816 (80 % for two one-sided tests at zero true change) |
 | barrier equivalence margin | +-5% total change over dW 6.5 -> 9 within a family |
 | composition | Holm-corrected difference at 5%; equivalence +-5% (pooled over states and per family) |
 | extension per round | x1.2 the requirement, within [1.25, 4.0] x the current length |
@@ -59,9 +64,27 @@ Why these margins: D and the formation rate of all bonds are cheap to measure pr
 4. **Theory:** Chapman-Enskog (second approximation, exact scattering of the truncated LJ) for eta, D and the translational lambda, the Eucken rotational term, Butler-Brokaw for the reactive lambda. **Your own analytical dilute-gas predictions were never supplied to the pipeline**; they are compared too as soon as they are put in `pipeline/models/analytical_predictions.json` (`{"source": ..., "models": {"D2_dW6.5": {"D": ..., "eta": ..., "lambda": ...}}}`).
 5. **Influences, separately:** equilibrium composition (within-state coefficient d q/d f_units: the replicas share one Hamiltonian and differ only in composition history), well depth (family against family, beyond what the composition predicts), chemical timescale (within a family, d ln q / d ln tau_chem at fixed K).
 
-### Power of the barrier test (read before approving)
+### Power of the barrier test
 
-At the 2.5 % target the trend test has 80 % power only for margins of about +-8 %. The predefined margin of +-5% needs about 1.5 % per state: 10,488 core-hours instead of 6,602 (option B below). With the default budget an outcome 'inconclusive at +-5 %' is likely for lambda (perhaps eta), together with the margin that is supported. D will very probably reach it (its errors after the temperature adjustment are ~0.3-1 %).
+**Correction (2026-12-30).** The first version of this plan computed the precision for 80 % power with z = 0.84, the one-sided value. An equivalence test must clear both bounds, so 80 % power at zero true change needs z = 1.28. A simulation of `barrier_test` itself (8 replicas per barrier, errors estimated from the replicas, 20,000 data sets per cell) gives:
+
+| per-state SE | power, true change 0 | true change 2 % | true change 3 % |
+|---|---|---|---|
+| 2.5 % | 5 % | 4 % | 3 % |
+| 1.5 % | 59 % | 42 % | 27 % |
+| 1.24 % | 80 % | 56 % | 35 % |
+| 1.0 % | 93 % | 72 % | 45 % |
+
+The normal approximation (`plan3.barrier_power`) gives 59 % at the approved 1.5 % and asks 1.27 % for 80 %. So option B as approved (1.5 %) gives about 59 % power, not 80 %; 80 % needs about 1.24 % per state. Phase 1 (to 5 %) is the same for both; the phase-2 target is decided at the phase-1 review, with the measured errors.
+
+Assumptions behind these numbers:
+
+1. **What is tested**: per family and per coefficient (D, eta, lambda: 9 tests), the total change over dW = 6.5 -> 9 of a weighted straight-line fit, relative to the mean, inside +-5 % (90 % interval, two one-sided tests at 5 %). K, the density and T are the same for the four barriers of a family, so the comparison is at constant equilibrium. 80 % is per test; if all 9 changes were truly 0 and the tests independent, all 9 would succeed with probability ~0.8^9 = 13 %.
+2. **Power at zero true change.** A real change of 2-3 % (inside the margin) lowers it (table). The test can only show that the change is smaller than 5 %, not that it is zero.
+3. **Equal per-state errors** across the four barriers; the trend's error is the per-state error x 1.30 (the lever of 6.5, 7, 8, 9). Satterthwaite dof 17.8 for 8 replicas per barrier.
+4. **Slow chemical relaxation** affects the cost, not the validity: replicas start from equilibrium MC states and are independent, so their scatter contains the slow composition fluctuations whatever run/tau_chem is. If half of the pilot variance relaxed with tau_chem, the phase-2 lengths would grow by 2-18 % (table in section 8); phase 1 measures the slow fraction.
+5. **Linearity**: when the straight line does not fit (chi-square p < 0.01) the six pairwise differences decide, which has much less power. With estimated errors that switch happens in ~3 % of data sets without any curvature (more than the nominal 1 %), and a curvature of 3 % without a linear trend lowers the power at 1.24 % to ~57 %.
+6. **Not included**: systematic errors (Green-Kubo truncation, finite size). A barrier-dependent slow chemical tail of lambda beyond the plateau cut would bias the comparison; the slow-tail test probes it only up to max(10 t_cut, 1000), shorter than tau_chem for most states. The family-pooled temperature coefficient is treated as fixed; for D its error adds ~0.03 % (Stage-2 data), for eta and lambda phase 1 measures it.
 
 ## 7. Replicas and protocol
 
@@ -73,18 +96,18 @@ From the Stage-2 pilot errors: an error falls as 1/sqrt(replicas x production), 
 
 | model | N | reps | pilot t | phase 1 t | new core-h (phase 1) | phase 2 t | driver | new core-h (phases 1+2) | wall h / replica | t / tau_chem |
 |---|---|---|---|---|---|---|---|---|---|---|
-| D2_dW6.5 | 1000 | 8 | 42,000 | 42,000 | 72 | 112,696 | lambda | 313 | 48 | 53.1 |
-| D2_dW7 | 1000 | 8 | 52,000 | 52,000 | 89 | 182,427 | lambda | 533 | 78 | 52.2 |
-| D2_dW8 | 1000 | 8 | 68,259 | 74,195 | 137 | 112,696 | lambda | 269 | 48 | 16.7 |
-| D2_dW9 | 1000 | 8 | 103,674 | 209,442 | 536 | 209,442 | kf_stable | 536 | 89 | 12.5 |
-| D3_dW6.5 | 1000 | 8 | 42,000 | 42,000 | 72 | 42,000 | eta | 72 | 18 | 8.5 |
+| D2_dW6.5 | 1000 | 8 | 42,000 | 42,000 | 72 | 313,045 | lambda | 996 | 133 | 147.5 |
+| D2_dW7 | 1000 | 8 | 52,000 | 52,000 | 89 | 313,045 | lambda | 979 | 133 | 89.6 |
+| D2_dW8 | 1000 | 8 | 68,259 | 74,195 | 137 | 313,045 | lambda | 954 | 134 | 46.4 |
+| D2_dW9 | 1000 | 8 | 103,674 | 209,442 | 536 | 313,045 | lambda | 889 | 133 | 18.7 |
+| D3_dW6.5 | 1000 | 8 | 42,000 | 42,000 | 72 | 79,207 | eta | 200 | 34 | 16.1 |
 | D3_dW7 | 1000 | 8 | 62,865 | 62,865 | 109 | 101,745 | kf_stable | 245 | 44 | 12.2 |
-| D3_dW8 | 1000 | 8 | 36,000 | 72,727 | 189 | 72,727 | kb_stable | 189 | 31 | 4.8 |
+| D3_dW8 | 1000 | 8 | 36,000 | 72,727 | 189 | 79,207 | eta | 211 | 34 | 5.2 |
 | D3_dW9 | 1000 | 8 | 159,776 | 182,601 | 357 | 182,601 | kb_stable | 357 | 79 | 4.3 |
-| D4_dW6.5 | 1000 | 8 | 61,835 | 61,835 | 110 | 92,549 | lambda | 219 | 41 | 9.0 |
-| D4_dW7 | 1000 | 6 | 71,078 | 71,078 | 63 | 199,751 | lambda | 406 | 89 | 11.4 |
-| D4_dW8 | 1000 | 8 | 113,827 | 113,827 | 201 | 113,827 | lambda | 201 | 50 | 2.9 |
-| D4_dW9 | 1000 | 8 | 229,989 | 229,989 | 409 | 229,989 | kb_stable | 409 | 102 | 2.5 |
+| D4_dW6.5 | 1000 | 8 | 61,835 | 61,835 | 110 | 257,079 | lambda | 804 | 114 | 24.9 |
+| D4_dW7 | 1000 | 6 | 71,078 | 71,078 | 63 | 342,772 | lambda | 787 | 152 | 19.6 |
+| D4_dW8 | 1000 | 8 | 113,827 | 113,827 | 201 | 257,079 | lambda | 707 | 114 | 6.5 |
+| D4_dW9 | 1000 | 8 | 229,989 | 229,989 | 409 | 257,079 | lambda | 505 | 114 | 2.8 |
 
 Size comparison (N = 8000; the N = 1000 dW7 states carry their share in phase 2 above):
 
@@ -97,16 +120,40 @@ Size comparison (N = 8000; the N = 1000 dW7 states carry their share in phase 2 
 | core-hours (new) | central | upper |
 |---|---|---|
 | production, phase 1 (to 5 %) | 2,344 | 2,348 |
-| production, phases 1+2 (to 2.5 %) | 3,749 | 5,066 |
+| production, phases 1+2 (to 1.5 %) | 7,634 | 12,251 |
 | size comparison | 2,854 | 4,940 |
-| **campaign** | **6,602** | **10,005** |
+| **campaign** | **10,488** | **17,191** |
 | pilots reused (already spent) | 2,851 | |
 
-| option | campaign core-hours | what it buys |
-|---|---|---|
-| A (default) | 6,602 | 2.5 % on D, eta, lambda; size within +-10 % (eta, lambda) |
-| B: barrier test powered for +-5 % | 10,488 | 1.5 % per state on D, eta, lambda |
-| C: size test of eta, lambda within +-5 % | 22,006 | stricter size claim |
+Phase-2 target and power of the +-5 % barrier test (phase 1 and the size comparison are the same for all):
+
+| phase-2 precision per state | power (normal approx.) | campaign core-hours | upper |
+|---|---|---|---|
+| 2.50 % | 0 % | 6,602 | 10,005 |
+| 1.50 % (approved, option B) | 59 % | 10,488 | 17,191 |
+| 1.27 % | 80 % | 13,863 | 22,499 |
+| 1.24 % | 83 % | 14,460 | 23,417 |
+
+The simulation of the test itself (section 6) gives 80 % at 1.24 % and 59 % at 1.50 %; the normal approximation is slightly optimistic.
+
+Option C (size test of eta, lambda within +-5 %, on top of option B): 25,065 core-hours; not approved. If meaningful size effects persist after phase 1, targeted additional runs are proposed instead.
+
+Slow-chemistry sensitivity of the phase-2 lengths (half of the pilot variance relaxing with tau_chem; '-' where a kinetics target drives the length):
+
+| model | phase-2 t | driver | t, slow half |
+|---|---|---|---|
+| D2_dW6.5 | 313,045 | lambda | 320,285 |
+| D2_dW7 | 313,045 | lambda | 322,504 |
+| D2_dW8 | 313,045 | lambda | 326,608 |
+| D2_dW9 | 313,045 | lambda | 333,779 |
+| D3_dW6.5 | 79,207 | eta | 81,765 |
+| D3_dW7 | 101,745 | kf_stable | - |
+| D3_dW8 | 79,207 | eta | 93,353 |
+| D3_dW9 | 182,601 | kb_stable | - |
+| D4_dW6.5 | 257,079 | lambda | 276,971 |
+| D4_dW7 | 342,772 | lambda | 387,291 |
+| D4_dW8 | 257,079 | lambda | 294,328 |
+| D4_dW9 | 257,079 | lambda | 265,220 |
 
 Not included: a larger production box for an observable that fails the size test, and anything for bulk viscosity.
 
@@ -142,8 +189,9 @@ Weighted fit GK = a + b x (M-L truncated): a = 0.032 +- 0.002, b = 0.55 +- 0.04,
 
 Reading: relaxation theory predicts a chemical bulk viscosity of 0.2-22 at T = 1 (the frozen, non-chemical part was not measured separately). The preliminary GK values follow the truncated prediction in trend, but with a slope b of about half, an offset, and a chi-square (p ~ 0.004) that rejects this simple model. The GK windows cover only 1-63 % of the chemical relaxation, so the preliminary values are not converged estimates of eta_V, and the relaxation-theory prediction is NOT validated by them. A validated low-cost estimator would be: (1) relaxation theory with the measured rates (cost: none), validated on one or two states by (2) the frequency-dependent eta_V(omega) of the stored correlators at omega >> 1/tau_UV (the frozen part) plus (3) the composition response to a small adiabatic volume step (a non-equilibrium relaxation experiment over a few tau_UV, expected to be much cheaper than a Green-Kubo integral converged over many tau_UV; to be costed before any decision). Nothing is submitted; proposed for a decision after Stage 3.
 
-## 10. Launch procedure (after approval only)
+## 10. Launch procedure
 
-1. You approve this plan (criteria, margins, option A/B/C). I then set `approved: true` in `pipeline/gates/stage3_plan.json`, push, and you pull on DelftBlue.
-2. On DelftBlue: `cd /scratch/erietman/reactive-md && git pull && ./full.sh submit-s3` (prepare, phase-1 array, follow-up jobs; the chain stops after phase 1 and copies the report to `pipeline/results/stage3`).
-3. After reviewing phase 1: `./full.sh extend-s3 2` starts phase 2.
+1. Approval is recorded with `stage3.py approve` in `pipeline/gates/stage3_plan.json` (approved_phases); `prepare` and `extend` refuse a phase that is not approved.
+2. On DelftBlue: `cd /scratch/erietman/reactive-md && git pull && ./full.sh submit-s3` (prepare, phase-1 array, follow-up jobs; the chain stops after phase 1 and copies the report to `pipeline/results/stage3/phase1`).
+3. Phase-1 review: achieved precision, chemical equilibration (MD vs MC composition, run/tau_chem, slow fractions), finite-size differences, Green-Kubo convergence (plateaus, slow-tail flags), the remaining cost (`stage3.py extend --phase 2 --dry-run`) and the phase-2 target (1.5 % or ~1.24 %).
+4. Only after phase 2 is approved: `./full.sh extend-s3 2`.

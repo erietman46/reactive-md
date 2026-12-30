@@ -14,14 +14,25 @@ def _pct(x):
     return f"{100 * x:.1f} %" if plan3._fin(x) else "-"
 
 
+def _pct2(x):
+    return f"{100 * x:.2f} %" if plan3._fin(x) else "-"
+
+
 def plan_markdown(P):
     c = P["criteria"]
     b, t, tu = P["budget"], P["totals"], P["totals_upper"]
+    ap = P.get("approval")
     L = ["# Stage 3 plan (scope A): production of D, eta, lambda and the reaction kinetics", "",
          f"Generated from the Stage-2 summary of {P['summary2']['time']} (commit `{P['summary2']['git_commit']}`). "
-         "**Nothing has been submitted.** The plan becomes binding when `pipeline/gates/stage3_plan.json` is "
-         "approved; the criteria are then frozen (pinned by `tests/test_stage3_plan.py`).", "",
-         "## 1. In short", "",
+         + ("" if ap else "**Nothing has been submitted.** The plan becomes binding when "
+            "`pipeline/gates/stage3_plan.json` is approved; ")
+         + "The criteria are frozen on approval (pinned by `tests/test_stage3_plan.py`).", ""]
+    if ap:
+        L += ["## 0. Decision", "",
+              f"**Approved {ap['approved_on']} by {ap['approved_by']}: option {ap['option']}, phase"
+              f"{'s' if len(ap['approved_phases']) > 1 else ''} {', '.join(map(str, ap['approved_phases']))} only.** "
+              + ap.get("note", ""), ""]
+    L += ["## 1. In short", "",
          f"* All 12 models (D2, D3, D4 x barriers 6.5, 7, 8, 9) at rho* = {c['rho']}, T* = {c['temperature']}, "
          f"dt* = {c['dt']:g}, N = {c['N_production']}, potentials unchanged; no bulk-viscosity production.",
          f"* {c['replicas']} independent replicas per state (D4_dW7: 6, the number of its Stage-1 MC states): the 4 "
@@ -87,7 +98,9 @@ def plan_markdown(P):
          f"> {c['tail']['fraction_of_target']:.0%} of the target |",
          f"| size test | N = {c['N_production']} vs {c['size_test_N']} ({', '.join(c['size_models'])}), "
          f"{c['size_replicas']} replicas at N = {c['size_test_N']}; margins: "
-         + ", ".join(f"{q} +-{m:.0%}" for q, m in c["size_margin"].items()) + " |",
+         + ", ".join(f"{q} +-{m:.0%}" for q, m in c["size_margin"].items())
+         + f"; lengths for ~60 % power (z {c.get('size_power_z', c['power_z'])}), not enlarged |",
+         f"| barrier test power | z = {c['power_z']} (80 % for two one-sided tests at zero true change) |",
          f"| barrier equivalence margin | +-{c['barrier_margin']:.0%} total change over dW 6.5 -> 9 within a family |",
          f"| composition | Holm-corrected difference at {c['family_alpha']:.0%}; equivalence +-"
          f"{c['composition_margin']:.0%} (pooled over states and per family) |",
@@ -130,14 +143,42 @@ def plan_markdown(P):
          "replicas share one Hamiltonian and differ only in composition history), well depth (family against "
          "family, beyond what the composition predicts), chemical timescale (within a family, d ln q / d ln "
          "tau_chem at fixed K).", "",
-         "### Power of the barrier test (read before approving)", "",
-         f"At the {_pct(c['precision'][1])} target the trend test has 80 % power only for margins of about "
-         f"+-{100 * P['barrier_supported_margin_at_target']['margin_80pct_power']:.0f} %. The predefined margin of "
-         f"+-{c['barrier_margin']:.0%} needs about {_pct(P['options']['barrier_5pct']['precision_phase2'])} per "
-         f"state: {P['options']['barrier_5pct']['totals']['campaign']:,.0f} core-hours instead of "
-         f"{t['campaign']:,.0f} (option B below). With the default budget an outcome 'inconclusive at +-5 %' is "
-         "likely for lambda (perhaps eta), together with the margin that is supported. D will very probably "
-         "reach it (its errors after the temperature adjustment are ~0.3-1 %).", "",
+         "### Power of the barrier test", "",
+         "**Correction (2026-12-30).** The first version of this plan computed the precision for 80 % power with "
+         "z = 0.84, the one-sided value. An equivalence test must clear both bounds, so 80 % power at zero true "
+         "change needs z = 1.28. A simulation of `barrier_test` itself (8 replicas per barrier, errors "
+         "estimated from the replicas, 20,000 data sets per cell) gives:", "",
+         "| per-state SE | power, true change 0 | true change 2 % | true change 3 % |", "|---|---|---|---|",
+         "| 2.5 % | 5 % | 4 % | 3 % |", "| 1.5 % | 59 % | 42 % | 27 % |", "| 1.24 % | 80 % | 56 % | 35 % |",
+         "| 1.0 % | 93 % | 72 % | 45 % |", "",
+         f"The normal approximation (`plan3.barrier_power`) gives {100 * P['barrier_supported_margin_at_target']['power_at_target']:.0f} % "
+         f"at the approved {_pct(c['precision'][1])} and asks {_pct2(P['options']['barrier_5pct']['precision_phase2'])} "
+         "for 80 %. So option B as approved (1.5 %) gives about 59 % power, not 80 %; 80 % needs about 1.24 % "
+         "per state. Phase 1 (to 5 %) is the same for both; the phase-2 target is decided at the phase-1 "
+         "review, with the measured errors.", "",
+         "Assumptions behind these numbers:", "",
+         "1. **What is tested**: per family and per coefficient (D, eta, lambda: 9 tests), the total change "
+         "over dW = 6.5 -> 9 of a weighted straight-line fit, relative to the mean, inside +-5 % (90 % interval, "
+         "two one-sided tests at 5 %). K, the density and T are the same for the four barriers of a family, so "
+         "the comparison is at constant equilibrium. 80 % is per test; if all 9 changes were truly 0 and the "
+         "tests independent, all 9 would succeed with probability ~0.8^9 = 13 %.",
+         "2. **Power at zero true change.** A real change of 2-3 % (inside the margin) lowers it (table). The "
+         "test can only show that the change is smaller than 5 %, not that it is zero.",
+         "3. **Equal per-state errors** across the four barriers; the trend's error is the per-state error x "
+         "1.30 (the lever of 6.5, 7, 8, 9). Satterthwaite dof 17.8 for 8 replicas per barrier.",
+         "4. **Slow chemical relaxation** affects the cost, not the validity: replicas start from equilibrium "
+         "MC states and are independent, so their scatter contains the slow composition fluctuations "
+         "whatever run/tau_chem is. If half of the pilot variance relaxed with tau_chem, the phase-2 lengths "
+         "would grow by 2-18 % (table in section 8); phase 1 measures the slow fraction.",
+         "5. **Linearity**: when the straight line does not fit (chi-square p < 0.01) the six pairwise "
+         "differences decide, which has much less power. With estimated errors that switch happens in ~3 % of "
+         "data sets without any curvature (more than the nominal 1 %), and a curvature of 3 % without a "
+         "linear trend lowers the power at 1.24 % to ~57 %.",
+         "6. **Not included**: systematic errors (Green-Kubo truncation, finite size). A barrier-dependent "
+         "slow chemical tail of lambda beyond the plateau cut would bias the comparison; the slow-tail test "
+         "probes it only up to max(10 t_cut, 1000), shorter than tau_chem for most states. The family-pooled "
+         "temperature coefficient is treated as fixed; for D its error adds ~0.03 % (Stage-2 data), for eta and "
+         "lambda phase 1 measures it.", "",
          "## 7. Replicas and protocol", "",
          "Protocol of the pilots: Langevin preparation (gamma = 1), NVE equilibration, NVE production; no "
          "velocity rescaling (it would fix the kinetic energy instead of sampling the canonical energy, and the "
@@ -162,18 +203,31 @@ def plan_markdown(P):
         p1 = r["phase1"]
         L.append(f"| {r['model']} | {r['N']} | {r['replicas']} | {r['t_pilot']:,.0f} | {p1['t']:,.0f} | "
                  f"{p1['driver']} | {p1['core_hours_new']:,.0f} | {p1['wall_hours_replica']:.0f} |")
-    ob, os_ = P["options"]["barrier_5pct"]["totals"], P["options"]["size_5pct_eta_lambda"]["totals"]
+    os_ = P["options"]["size_5pct_eta_lambda"]["totals"]
     L += ["", "| core-hours (new) | central | upper |", "|---|---|---|",
           f"| production, phase 1 (to 5 %) | {t['production_phase1']:,.0f} | {tu['production_phase1']:,.0f} |",
-          f"| production, phases 1+2 (to 2.5 %) | {t['production_phase2']:,.0f} | {tu['production_phase2']:,.0f} |",
+          f"| production, phases 1+2 (to {_pct(c['precision'][1])}) | {t['production_phase2']:,.0f} | {tu['production_phase2']:,.0f} |",
           f"| size comparison | {t['size']:,.0f} | {tu['size']:,.0f} |",
           f"| **campaign** | **{t['campaign']:,.0f}** | **{tu['campaign']:,.0f}** |",
           f"| pilots reused (already spent) | {t['pilots_reused']:,.0f} | |", "",
-          "| option | campaign core-hours | what it buys |", "|---|---|---|",
-          f"| A (default) | {t['campaign']:,.0f} | 2.5 % on D, eta, lambda; size within +-10 % (eta, lambda) |",
-          f"| B: barrier test powered for +-5 % | {ob['campaign']:,.0f} | "
-          f"{_pct(P['options']['barrier_5pct']['precision_phase2'])} per state on D, eta, lambda |",
-          f"| C: size test of eta, lambda within +-5 % | {os_['campaign']:,.0f} | stricter size claim |", "",
+          "Phase-2 target and power of the +-5 % barrier test (phase 1 and the size comparison are the same "
+          "for all):", "",
+          "| phase-2 precision per state | power (normal approx.) | campaign core-hours | upper |", "|---|---|---|---|"]
+    for k, v in sorted(P.get("phase2_alternatives", {}).items(), key=lambda kv: -kv[1]["precision_phase2"]):
+        mark = " (approved, option B)" if abs(v["precision_phase2"] - c["precision"][1]) < 1e-9 else ""
+        L.append(f"| {_pct2(v['precision_phase2'])}{mark} | {100 * v['power_analytic']:.0f} % | "
+                 f"{v['totals']['campaign']:,.0f} | {v['totals_upper']['campaign']:,.0f} |")
+    L += ["", "The simulation of the test itself (section 6) gives 80 % at 1.24 % and 59 % at 1.50 %; the normal "
+          "approximation is slightly optimistic.", "",
+          f"Option C (size test of eta, lambda within +-5 %, on top of option B): {os_['campaign']:,.0f} core-hours; not approved. "
+          "If meaningful size effects persist after phase 1, targeted additional runs are proposed instead.", "",
+          "Slow-chemistry sensitivity of the phase-2 lengths (half of the pilot variance relaxing with tau_chem; "
+          "'-' where a kinetics target drives the length):", "",
+          "| model | phase-2 t | driver | t, slow half |", "|---|---|---|---|"]
+    for r in P.get("slow_sensitivity", []):
+        L.append(f"| {r['model']} | {r['t']:,.0f} | {r['driver']} | "
+                 f"{'-' if r['t_slow_half'] is None else format(r['t_slow_half'], ',.0f')} |")
+    L += ["",
           "Not included: a larger production box for an observable that fails the size test, and anything for "
           "bulk viscosity.", "",
           "## 9. Bulk viscosity: desk assessment (no jobs)", "",
@@ -205,13 +259,16 @@ def plan_markdown(P):
           "step (a non-equilibrium relaxation experiment over a few tau_UV, expected to be much cheaper than a "
           "Green-Kubo integral converged over many tau_UV; to be costed before any decision). Nothing is "
           "submitted; proposed for a decision after Stage 3.", "",
-          "## 10. Launch procedure (after approval only)", "",
-          "1. You approve this plan (criteria, margins, option A/B/C). I then set `approved: true` in "
-          "`pipeline/gates/stage3_plan.json`, push, and you pull on DelftBlue.",
+          "## 10. Launch procedure", "",
+          "1. Approval is recorded with `stage3.py approve` in `pipeline/gates/stage3_plan.json` "
+          "(approved_phases); `prepare` and `extend` refuse a phase that is not approved.",
           "2. On DelftBlue: `cd /scratch/erietman/reactive-md && git pull && ./full.sh submit-s3` (prepare, "
           "phase-1 array, follow-up jobs; the chain stops after phase 1 and copies the report to "
-          "`pipeline/results/stage3`).",
-          "3. After reviewing phase 1: `./full.sh extend-s3 2` starts phase 2.", ""]
+          "`pipeline/results/stage3/phase1`).",
+          "3. Phase-1 review: achieved precision, chemical equilibration (MD vs MC composition, run/tau_chem, "
+          "slow fractions), finite-size differences, Green-Kubo convergence (plateaus, slow-tail flags), the "
+          "remaining cost (`stage3.py extend --phase 2 --dry-run`) and the phase-2 target (1.5 % or ~1.24 %).",
+          "4. Only after phase 2 is approved: `./full.sh extend-s3 2`.", ""]
     return "\n".join(L)
 
 

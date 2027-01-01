@@ -21,6 +21,7 @@
 #                                         # pipeline/gates/stage3_plan.json); stops after phase 1
 #     ./full.sh extend-s3 2               # phase 2 (to 2.5 %), after reviewing phase 1
 #     ./full.sh status-s3 | collect-s3 | cancel-s3
+#     ./full.sh gkcheck-s3 [--helfand] [--states MODEL...]   (read-only Green-Kubo cutoff check)
 #
 # submit-s1 sends one chain of jobs and returns at once:
 #   1. the build of patchy_md on a compute node (BUILD_PARTITION, BUILD_CPUS,
@@ -456,6 +457,12 @@ collect_s3() {
     echo "results copied to pipeline/results/stage3/latest (commit them: scratch is cleaned)"
 }
 
+gkcheck_s3() {  # read-only Green-Kubo cutoff check of the finished Stage-3 states
+    python_ok || exit 1
+    python3 pipeline/gk_check.py "$@" || exit 1
+    echo "written to pipeline/results/stage3/gkcheck (commit and push it)"
+}
+
 case ${1:-} in
     submit-s1) shift; submit_s1 "$@" ;;
     resume-s1) resume_s1 ;;
@@ -476,10 +483,11 @@ case ${1:-} in
     status-s3) status_s3 ;;
     cancel-s3) cancel_s3 ;;
     collect-s3) collect_s3 ;;
+    gkcheck-s3) shift; gkcheck_s3 "$@" ;;
     *)
         echo "usage: ./full.sh submit-s1 | resume-s1 | extend-s1 | dry-s1 | status-s1 | cancel-s1 | collect-s1 | gate-s1 [--write]" >&2
         echo "       ./full.sh submit-s2 | extend-s2 | status-s2 | cancel-s2 | collect-s2 | gate-s2 [--write]" >&2
-        echo "       ./full.sh submit-s3 | extend-s3 [1|2] | status-s3 | cancel-s3 | collect-s3" >&2
+        echo "       ./full.sh submit-s3 | extend-s3 [1|2] | status-s3 | cancel-s3 | collect-s3 | gkcheck-s3 [--helfand] [--states ...]" >&2
         exit 1
         ;;
 esac

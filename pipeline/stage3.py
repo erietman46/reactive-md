@@ -743,18 +743,25 @@ def equilibrium_mc(mid, rho):
     return r
 
 
+def gk_curves(res, T):
+    """Shear-stress (molecular form) and heat-current autocorrelations of one
+    replica, scaled to the NVE Green-Kubo formula at the replica temperature T
+    (Stage 2 used the target)."""
+    curves = {}
+    for q, fn in (("eta", lambda: tr.shear_acf(res, "mol")), ("lambda", lambda: tr.heat_acf(res, "J"))):
+        lags, c = fn()
+        c = np.asarray(c, float) * (res["temperature_target"] / T) ** plan3.GK_T_POWER[q]
+        curves[q] = (np.asarray(lags, float), c)
+    return curves
+
+
 def replica_values(d, db):
     """Everything the Stage-3 estimators need from one replica."""
     s2 = _s2()
     r = s2.analyse_run(d, db)
     res = io.read_json(os.path.join(d, "results.json"))
     T = r["thermo"]["T"]["mean"]
-    curves = {}
-    for q, fn in (("eta", lambda: tr.shear_acf(res, "mol")), ("lambda", lambda: tr.heat_acf(res, "J"))):
-        lags, c = fn()
-        # the NVE Green-Kubo formula at the replica temperature (Stage 2 used the target)
-        c = np.asarray(c, float) * (res["temperature_target"] / T) ** plan3.GK_T_POWER[q]
-        curves[q] = (np.asarray(lags, float), c)
+    curves = gk_curves(res, T)
     return {"dir": d, "model": r["model"], "N": r["N"], "T": T, "K": r["K_md"], "f": r["f_units_md"],
             "D": r["D_self"], "kin": r["kinetics"], "t": res["production_time"],
             "sps": res["seconds_per_step"], "curves": curves, "state": r["state"]}

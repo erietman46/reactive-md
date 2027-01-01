@@ -335,6 +335,22 @@ The earlier validation group (monatomic LJ and nonreactive benchmarks,
 sampling and time-step checks) is kept: `stage3.py reference`,
 `prepare-validation`, `collect-validation`.
 
+**Checks of the reference theory and of the Green-Kubo cutoff (2027-01-01,
+read-only, nothing in the campaign changed)**:
+
+* `dilute_check.py` (`patchy/dilute.py`) → `results/dilute_check/report.md`:
+  independent Chapman–Enskog collision integrals of the untruncated and the
+  truncated-shifted LJ core, validated against the Monchick–Mason tables;
+  the first approximation of D for the actual two-site monomer and for the
+  monomer–dimer mixture by classical-trajectory Monte Carlo; local
+  chemistry-free MD baselines (point particles and nonreactive two-site
+  monomers, `md-prepare` / `md`). Outcome: the 17–20 % excess of D over the
+  sphere reference is the two-site mechanics of the monomer, not an error.
+* `gk_check.py` → `results/stage3/gkcheck/gkcheck.md` (run on the cluster,
+  where the correlation functions are): the running Green-Kubo integrals of
+  every finished state beyond its cutoff, at common cutoffs for all states,
+  per replica, and the Einstein–Helfand estimate (`--helfand`).
+
 ## Cluster profiles and DelftBlue
 
 **Stage 1 on DelftBlue (or HAL, Snellius)**, from the repository root on a

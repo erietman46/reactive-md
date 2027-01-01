@@ -83,6 +83,17 @@ def test_toy_campaign(tmp_path):
     assert e["replicas"] == 3 and e["t_per_replica"] == pytest.approx(30.0)
     assert 0.8 < e["T_range"][0] <= e["T_range"][1] < 1.25
     assert "D3_dW7" in open(os.path.join(R, "stage3", "report.md")).read()
+    # the read-only Green-Kubo cutoff check on the same runs (with Helfand)
+    out = os.path.join(R, "gkcheck")
+    sh(["gk_check.py", "--helfand", "--out", out], env)
+    g = io.read_json(os.path.join(out, "gkcheck.json"))
+    (st,) = g["states"]
+    assert st["replicas"] == 3 and set(st["quantities"]) == {"eta", "lambda"}
+    for q, e in st["quantities"].items():
+        if e["converged"]:  # the same cutoff as collect
+            assert e["t_cut"] == pytest.approx(s["states"][0]["transport"][q]["t_cut"])
+            assert e["multiples"][0]["change"]["mean"] == 0.0
+    assert "Green-Kubo cutoff check" in open(os.path.join(out, "gkcheck.md")).read()
 
 
 def test_an_extension_never_shortens_a_replica(tmp_path):

@@ -446,7 +446,49 @@ round because it takes the shortest replica as the current length. Tests:
 `tests/test_stage3_campaign.py` (a pilot with a leftover longer target;
 fails on the old code) and `test_an_extension_never_shortens_a_replica`.
 
-**Report display fixes (2027-01-02, after the interim phase-1 report).**
+**Check of the self-diffusion reference and of the Green-Kubo cutoff
+(2027-01-01, after the interim phase-1 report; read-only).** The interim
+report showed D 16-20 % above its Chapman-Enskog reference in every state.
+`dilute_check.py` (module `patchy/dilute.py`, tests `tests/test_dilute.py`,
+report `results/dilute_check/report.md`):
+
+* The production core is LJ between the A sites truncated at 2.5 and
+  shifted in energy (not shifted-force). An independent collision-integral
+  code (adaptive quadrature, orbiting and cutoff breakpoints) reproduces the
+  Monchick-Mason LJ tables (Cantera, delta* = 0) to <= 0.013 % for
+  Omega11* and <= 0.07 % for Omega22* at T* = 0.5-5. The cutoff lowers
+  Omega11* by 0.94 % (D +0.96 %); the report's reference already used it
+  (29.659 vs 29.669 now). The earlier module (`patchy/collision.py`,
+  `models/lj_reference.json`) has a 0.45 % error at low energy from its
+  b grid (0.13 % in the untruncated Omega11*, 0.04 % in the truncated one);
+  it is not changed, the difference is documented and tested.
+* Prefactors, units (m = 1, mu = m/2), density (units per volume) and the
+  MSD estimator are confirmed by local point-particle MD of the same core:
+  D = 29.58 +- 0.16 vs CE 29.67.
+* The cause is the monomer itself: a rigid two-site body (m_A = m_B = 1/2,
+  |AB| = 1) whose core sits 1/2 from the centre of mass. Local nonreactive
+  MD with the production mechanics gives D = 35.46 +- 0.20 (+19.5 %); the
+  first CE approximation of that body by classical-trajectory Monte Carlo
+  (checked against the exact sphere result, time step converged) gives
+  +18.5 +- 1.1 %. With the MC dimer fraction and dimer collision rates the
+  production D of D2, D3 and D4 is reproduced to 0.0, -0.4 and -0.2 % (+-0.6 %).
+  eta and lambda of the nonreactive two-site gas agree with the sphere
+  (+Eucken) values within its 3 % precision.
+* Not applied (proposal in the report): nonreactive two-site baselines on
+  the cluster as the chemistry-free reference; the theory column is not used
+  by any criterion.
+
+`gk_check.py` (read-only, run on the cluster; toy-campaign test) applies
+one procedure to every finished state: running integrals beyond the
+state's cutoff, at common cutoffs for all states (the barrier comparison
+with one cutoff), per replica with leave-one-out, and optionally the
+Einstein-Helfand estimate. `stage3.gk_curves` factors out the curves of
+`replica_values` unchanged. From the interim summary alone: one flag in 18
+tail tests (chance level about 1 in 6), pooled eta change +3.3 +- 1.4 %,
+largest at barrier 6.5 in all three families (post hoc, z 2.5); undecided
+until gk_check runs.
+
+**Report display fixes (2027-01-01, after the interim phase-1 report).**
 The 95 % intervals of the lasting-dimer lifetime and of τ_chem were drawn
 with 1 degree of freedom instead of the replica dof (about 5× too wide; the
 relative errors were right). The barrier table was headed "6.5 -> 9" while

@@ -609,6 +609,12 @@ def _set_production(d, cfg, new, campaign, reason):
             json.dump(stv, fh)
 
 
+def needs_lengthening(d, cfg, new):
+    """True when the production planned for run d (and reached) is shorter
+    than `new`: extensions only lengthen, never shorten, a replica."""
+    return max(cfg["stages"][-1]["time"], _done_time(d)) < new - 1e-9
+
+
 def _hours(cfg, d=None, sps=None):
     """Core-hours still to run (measured seconds per step when given)."""
     done = _done_time(d) if d else 0.0
@@ -670,7 +676,8 @@ def cmd_prepare(a):
                                                                   sps or wf.bench_seconds_per_step(n, crit["rho"]))})
                 continue
             if src_pilot is not None:
-                if not os.path.exists(d):
+                fresh = not os.path.exists(d)
+                if fresh:
                     shutil.copytree(src_pilot, d)
                     prov = io.read_json(os.path.join(d, "provenance.json"))
                     prov["continued_from"] = {"stage2_pilot": src_pilot, "copied": time.strftime("%Y-%m-%dT%H:%M:%S"),
@@ -678,8 +685,13 @@ def cmd_prepare(a):
                     with open(os.path.join(d, "provenance.json"), "w") as fh:
                         json.dump(prov, fh, indent=1)
                 cfg = io.read_json(os.path.join(d, "config.json"))
-                if cfg["stages"][-1]["time"] < t1:  # never shortened (a second prepare after extensions)
-                    _set_production(d, cfg, t1, a.campaign, ["Stage-3 phase 1 (continued Stage-2 pilot)"])
+                # a fresh copy gets the phase-1 length even if its Stage-2 input
+                # still carries the longer target of a cancelled extension round
+                # (found 2027-01-01: those pilots ran on to it); a run already
+                # extended in Stage 3 is never shortened (a second prepare)
+                target = max(t1, _done_time(d)) if fresh else t1
+                if (fresh and abs(cfg["stages"][-1]["time"] - target) > 1e-9) or cfg["stages"][-1]["time"] < target:
+                    _set_production(d, cfg, target, a.campaign, ["Stage-3 phase 1 (continued Stage-2 pilot)"])
             else:
                 n_new += 1
                 if os.path.exists(os.path.join(d, "status.json")):
@@ -938,11 +950,18 @@ def cmd_extend(a):
         if limited:
             new = math.floor(cap / per / 100.0) * 100.0
         reasons = [r for r, _ in reqs] + (["budget-limited"] if limited else [])
+        kept = 0
         for d in raw["dirs"]:
             cfg = io.read_json(os.path.join(d, "config.json"))
+            if not needs_lengthening(d, cfg, new):
+                kept += 1  # already planned or run at least that long: never shortened
+                continue
             if not a.dry_run:
                 _set_production(d, cfg, new, a.campaign, reasons)
-            tasks.append({"kind": "md", "dir": d, "input": "config.json", "hours": (new - T) * per})
+            tasks.append({"kind": "md", "dir": d, "input": "config.json",
+                          "hours": (new - max(_done_time(d), 0.0)) * per})
+        if kept:
+            reasons.append(f"{kept} replicas already at least {new:g}: kept")
         lines.append(f"  {mid} N {n}: production {T:g} -> {new:g} ({'; '.join(reasons)})")
     print("\n".join(lines), file=sys.stderr)
     if not tasks:

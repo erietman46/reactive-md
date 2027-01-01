@@ -418,6 +418,34 @@ without any curvature (nominally 1 %). Approval is recorded with
 phase 2 is approved. Tests: `tests/test_stage3_plan.py` (simulated power,
 the phase gate).
 
+**Phase-1 deviation: continued pilots ran past the phase-1 length
+(found 2027-01-01, during phase 1).** After two 24-h segments 46 of 116
+runs were still going where the plan predicted about 34. The measured
+seconds per step equal the Stage-2 benchmark (e.g. 8.13·10⁻⁵ for D4_dW9,
+6.32·10⁻⁴ for D4_dW7 at N = 8000), so the runs are not slower; a first
+reading in chat that they were about 1.5× slower was wrong. The cause is an
+error in `stage3.py prepare`: a copied Stage-2 pilot was only ever
+lengthened to the phase-1 length, never shortened, but the pilots still
+carried the targets of the extension round that was cancelled on
+2026-12-26. So the continued pilots of D2/D3/D4_dW9 and of the three
+N = 8000 states run on to those targets (for D4_dW9 about 460,000 instead
+of 230,000; the 103 h left that was measured matches this). The new
+replicas have the planned length. Consequences, estimated from the
+measured hours left: about 3,000 core-hours more than planned for phase 1
+(about 8,300 instead of 5,300) and about one day later (the D4_dW7 N = 8000
+pilots end about 20 h after the new replicas of that state, which set the
+end of phase 1 in any case). No data are lost or biased: every replica
+starts from an equilibrium MC state, so replicas of unequal length are
+still unbiased; the longer pilots give those replicas smaller errors.
+Decision: the running pilots are left as they are (shortening a run
+already past its new target is an untested engine path). Fixes, not
+affecting the runs in progress or the frozen criteria: a freshly copied
+pilot gets the phase-1 length; `extend` never shortens a replica
+(`needs_lengthening`), which matters for the automatic phase-1 extension
+round because it takes the shortest replica as the current length. Tests:
+`tests/test_stage3_campaign.py` (a pilot with a leftover longer target;
+fails on the old code) and `test_an_extension_never_shortens_a_replica`.
+
 Test change (2026-12-28):
 `test_engine_integration.py::test_a_cancelled_run_is_analysed_at_its_last_checkpoint`
 sent the stop signal after a fixed 12 s and then required t > 30; on a

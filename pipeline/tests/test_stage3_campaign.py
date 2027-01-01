@@ -13,7 +13,7 @@ import pytest
 
 from patchy import io, plan3, workflow as wf
 
-pytestmark = pytest.mark.skipif(not os.path.exists(io.BINARY), reason="patchy_md not built")
+needs_engine = pytest.mark.skipif(not os.path.exists(io.BINARY), reason="patchy_md not built")
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -23,6 +23,7 @@ def sh(args, env):
     return p
 
 
+@needs_engine
 def test_toy_campaign(tmp_path):
     R = str(tmp_path)
     env = {**os.environ, "PATCHY_RUNS": R, "PATCHY_CLUSTER": "local", "PYTHONWARNINGS": "ignore"}
@@ -37,6 +38,13 @@ def test_toy_campaign(tmp_path):
         "--t-max", "20", "--allow-ungated"], env)
     sh(["stage2.py", "run-local", "pilot"], env)
     sh(["stage2.py", "collect"], env)
+    # pilot r0 still carries the longer target of a cancelled Stage-2 round
+    # (as on DelftBlue): the Stage-3 copy must get the phase-1 length
+    p0 = os.path.join(R, "stage2", "pilot", "D3_dW7_rho0.05_N64_dt0.0002_nve_r0", "config.json")
+    c0 = io.read_json(p0)
+    c0["stages"][-1]["time"] = 400.0
+    with open(p0, "w") as f:
+        json.dump(c0, f)
     c = json.loads(json.dumps(plan3.CRITERIA3))
     c.update({"rho": 0.05, "dt": 2e-4, "N_production": 64, "models": ["D3_dW7"], "replicas": 3, "min_replicas": 3,
               "size_models": [], "size_trend_N": [], "max_core_hours_per_replica": 0.05, "max_rounds_per_phase": 1})
@@ -56,7 +64,7 @@ def test_toy_campaign(tmp_path):
     sh(["stage3.py", "prepare"] + O + ["--allow-unapproved"], env)
     pilot = os.path.join(R, "stage2", "pilot", "D3_dW7_rho0.05_N64_dt0.0002_nve_r0")
     prod = os.path.join(R, "stage3", "production")
-    assert io.read_json(os.path.join(pilot, "config.json"))["stages"][-1]["time"] == 20.0
+    assert io.read_json(os.path.join(pilot, "config.json"))["stages"][-1]["time"] == 400.0  # untouched
     c0 = io.read_json(os.path.join(prod, "D3_dW7_rho0.05_N64_dt0.0002_nve_r0", "config.json"))
     c2 = io.read_json(os.path.join(prod, "D3_dW7_rho0.05_N64_dt0.0002_nve_r2", "config.json"))
     assert c0["stages"][-1]["time"] == 30.0 and c2["stages"][-1]["time"] == 30.0
@@ -75,3 +83,16 @@ def test_toy_campaign(tmp_path):
     assert e["replicas"] == 3 and e["t_per_replica"] == pytest.approx(30.0)
     assert 0.8 < e["T_range"][0] <= e["T_range"][1] < 1.25
     assert "D3_dW7" in open(os.path.join(R, "stage3", "report.md")).read()
+
+
+def test_an_extension_never_shortens_a_replica(tmp_path):
+    import stage3
+    d = str(tmp_path)
+    cfg = {"stages": [{"time": 10.0}, {"time": 500.0}]}
+    with open(os.path.join(d, "results.json"), "w") as f:
+        json.dump({"production_time": 460.0}, f)
+    assert not stage3.needs_lengthening(d, cfg, 300.0)   # planned and run longer
+    assert not stage3.needs_lengthening(d, cfg, 500.0)
+    assert stage3.needs_lengthening(d, cfg, 600.0)
+    cfg["stages"][-1]["time"] = 200.0                    # run past its planned length
+    assert not stage3.needs_lengthening(d, cfg, 400.0)

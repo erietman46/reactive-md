@@ -446,6 +446,13 @@ round because it takes the shortest replica as the current length. Tests:
 `tests/test_stage3_campaign.py` (a pilot with a leftover longer target;
 fails on the old code) and `test_an_extension_never_shortens_a_replica`.
 
+**Report display fixes (2027-01-02, after the interim phase-1 report).**
+The 95 % intervals of the lasting-dimer lifetime and of τ_chem were drawn
+with 1 degree of freedom instead of the replica dof (about 5× too wide; the
+relative errors were right). The barrier table was headed "6.5 -> 9" while
+barrier 9 was still missing; it now lists the barriers used. Estimates and
+verdicts are unchanged.
+
 Test change (2026-12-28):
 `test_engine_integration.py::test_a_cancelled_run_is_analysed_at_its_last_checkpoint`
 sent the stop signal after a fixed 12 s and then required t > 30; on a

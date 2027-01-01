@@ -166,6 +166,8 @@ def test_barrier_test_verdicts():
     rising = plan3.barrier_test(pts([1.0, 1.02, 1.06, 1.10], 0.005))
     assert rising["verdict"] == "different"
     assert plan3.barrier_test(pts([1.0, float("nan"), float("nan"), 1.0], 0.01))["verdict"] == "inconclusive"
+    three = plan3.barrier_test([p for p in pts([1.0, 1.0, 1.0, 1.0], 0.005) if p[0] != 9.0])
+    assert three["range"] == [6.5, 8.0] and three["barriers"] == [6.5, 7.0, 8.0]
 
 
 def test_barrier_precision_for_80pct_power():
@@ -226,6 +228,8 @@ def test_kinetics_estimates_temperature_adjust_and_take_the_larger_error():
     assert k["kf_stable"]["value"] == pytest.approx(6e-5)
     assert plan3.rel(k["kb_stable"]) == pytest.approx(0.047)  # replicas identical: the counting error
     assert k["tau_chem"]["value"] == pytest.approx(1 / (k["kb_stable"]["value"] + 4 * 6e-5 * 0.004))
+    # intervals of the derived quantities use the replica dof (not 1)
+    assert k["tau_chem"]["dof"] == k["lifetime_stable"]["dof"] == k["kb_stable"]["dof"] == 7
     assert plan3.kinetics_estimates(per, T, {"stable": {"plateau_lag": None}}, {})["resolved"] is False
 
 

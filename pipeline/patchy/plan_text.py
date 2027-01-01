@@ -322,16 +322,20 @@ def report_markdown(doc):
             else:
                 L.append(f"| {mid} | {q} | - | - | +-{c['size_margin'][q]:.0%} | inconclusive (missing) |")
     L += ["", "## Barrier dependence within each family", "",
-          "| family, quantity | total change 6.5 -> 9 | 90 % | supported margin | primary | verdict (+-margin) |",
+          "| family, quantity | barriers | total change | 90 % | supported margin | primary | verdict (+-margin) |",
           "|---|---|---|---|---|---|"]
     for k, bt in doc["barrier"].items():
         tr_ = bt.get("trend")
         if not tr_:
-            L.append(f"| {k} | - | - | - | - | {bt['verdict']} ({bt.get('reason', '')}) |")
+            L.append(f"| {k} | - | - | - | - | - | {bt['verdict']} ({bt.get('reason', '')}) |")
             continue
-        L.append(f"| {k} | {tr_['est']:+.3f} | [{tr_['ci90'][0]:+.3f}, {tr_['ci90'][1]:+.3f}] | "
+        rg = ", ".join(f"{w:g}" for w in bt.get("barriers", [])) or "-"
+        L.append(f"| {k} | {rg} | {tr_['est']:+.3f} | [{tr_['ci90'][0]:+.3f}, {tr_['ci90'][1]:+.3f}] | "
                  f"+-{tr_['supported_margin']:.3f} | {bt['primary']} | {bt['verdict']} (+-{bt['margin']:.0%}) |")
-    L += ["", "Equivalent: the 90 % interval lies inside the margin. Inconclusive is not evidence of independence.",
+    L += ["", "Total change: of the straight-line fit over the barriers listed, relative to the mean (the plan's "
+          "test uses 6.5, 7, 8, 9; fewer barriers while states are unfinished). Equivalent: the 90 % interval lies "
+          "inside the margin. Inconclusive is not evidence of independence. The family verdicts are not corrected "
+          "for multiplicity.",
           "", "## Theory comparison (dilute gas)", "",
           "| model | D MD / CE | eta MD / CE | lambda MD / (CE + Eucken + Butler-Brokaw) | project prediction |",
           "|---|---|---|---|---|"]

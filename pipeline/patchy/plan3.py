@@ -460,7 +460,8 @@ def barrier_test(points, margin=None):
     pair_verdict = ("different" if "different" in pv else "equivalent" if all(v == "equivalent" for v in pv)
                     else "inconclusive")
     nonlinear = _fin(p_nonlin) and p_nonlin < 0.01
-    return {"trend": iv, "slope_rel_per_unit_dW": b / ybar, "mean": ybar, "chi2": chi2, "p_nonlinear": p_nonlin,
+    return {"trend": iv, "range": [float(x.min()), float(x.max())], "barriers": [float(v) for v in x],
+            "slope_rel_per_unit_dW": b / ybar, "mean": ybar, "chi2": chi2, "p_nonlinear": p_nonlin,
             "pairs": pairs, "pairwise_verdict": pair_verdict, "primary": "pairwise" if nonlinear else "trend",
             "verdict": pair_verdict if nonlinear else iv["verdict"], "margin": margin}
 
@@ -806,10 +807,12 @@ def kinetics_estimates(per, T, pooled, slopes, rho_M=None):
                   "pooled": pooled_v[q], "events": sum(p["n"][q] for p, _ in rows)}
     kb, kf = out["kb_stable"], out["kf_stable"]
     if _fin(kb["value"]) and kb["value"] > 0:
-        out["lifetime_stable"] = {"value": 1 / kb["value"], "sem": kb["sem"] / kb["value"] ** 2,
+        out["lifetime_stable"] = {"value": 1 / kb["value"], "sem": kb["sem"] / kb["value"] ** 2, "dof": kb["dof"],
                                   "note": "mean residual lifetime of a lasting dimer beyond the plateau lag"}
-        out["lifetime_from_formation"] = {"value": L + 1 / kb["value"], "sem": kb["sem"] / kb["value"] ** 2}
+        out["lifetime_from_formation"] = {"value": L + 1 / kb["value"], "sem": kb["sem"] / kb["value"] ** 2,
+                                          "dof": kb["dof"]}
     if rho_M and _fin(kf["value"]) and _fin(kb["value"]):
         rate = kb["value"] + 4 * kf["value"] * rho_M
-        out["tau_chem"] = {"value": 1 / rate, "sem": math.hypot(kb["sem"], 4 * rho_M * kf["sem"]) / rate ** 2}
+        out["tau_chem"] = {"value": 1 / rate, "sem": math.hypot(kb["sem"], 4 * rho_M * kf["sem"]) / rate ** 2,
+                           "dof": min(kb["dof"], kf["dof"])}
     return out

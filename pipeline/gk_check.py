@@ -46,7 +46,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stage3  # noqa: E402
-from patchy import equilibrium as eq, helfand as hf, io, plan3, transport as tr, workflow as wf  # noqa: E402
+from patchy import equilibrium as eq, helfand as hf, io, plan3, transport as tr, visc_cost as vc, workflow as wf  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MULTIPLES = (1.0, 1.5, 2.0, 3.0, 5.0, 10.0, 20.0, 50.0)
@@ -455,6 +455,7 @@ def markdown(doc):
             L += helfand_markdown(doc)
         L.append("")
     L += predictions_markdown(doc.get("barrier9_predictions") or barrier9_predictions(doc["states"]))
+    L += cost_markdown(doc.get("viscosity_cost"))
     return "\n".join(L) + "\n"
 
 
@@ -579,6 +580,67 @@ def predictions_markdown(p):
     return L + [""]
 
 
+def cost_section(doc, summary):
+    """Cost of converged eta at longer windows and the observable-specific
+    requirements (patchy/visc_cost.py), for the phase-1 review."""
+    by = {(e["model"], e["N"]): e for e in summary["states"]}
+    targets = [plan3.CRITERIA3["precision"][1], round(plan3.barrier_se_needed(plan3.CRITERIA3["barrier_margin"]), 4)]
+    costs = [vc.state_costs(s, by[(s["model"], s["N"])], targets) for s in doc["states"] if (s["model"], s["N"]) in by]
+    return {"summary_time": summary.get("time"), "summary_states": len(summary["states"]),
+            "summary_unfinished": summary.get("unfinished", []), "targets": targets, "states": costs,
+            "scenarios": {f"{t:.4f}": vc.scenarios(costs, t) for t in targets}}
+
+
+def cost_markdown(c):
+    if not c:
+        return []
+    t1, t2 = c["targets"]
+    L = ["## Cost of converged viscosity at longer windows (for the phase-1 review)", "",
+         f"From the summary of {c['summary_time']} ({c['summary_states']} states"
+         + (f"; unfinished: {', '.join(c['summary_unfinished'])}" if c["summary_unfinished"] else "") + "). "
+         "Model (patchy/visc_cost.py): the relative SE at a fixed lag or window falls as 1/sqrt(total production); "
+         "required production = present x (r/s)^2; the 80 % upper bound allows for the uncertainty of an 8-replica "
+         "SE; D, lambda and the frozen eta include the slow composition part of the variance (plan3.time_for); "
+         "kinetics scale as counting. Core-hours from each state's measured cost per step. "
+         f"Targets: {100 * t1:.2f} % (approved phase-2 precision) and {100 * t2:.2f} % (80 % power of the +-5 % "
+         "barrier test). Nothing here is proposed to run; the frozen estimator stays primary.", ""]
+    for s in c["states"]:
+        L += [f"### {s['model']} N{s['N']} ({s['replicas']} replicas x {s['t_per_replica']:,.0f}; "
+              f"{s['core_hours_per_1000_per_replica']:.2f} core-hours per 1000 time units per replica)", "",
+              f"| observable | rel. SE now | x time for {100 * t1:.2f} % | extra core-hours | x time for {100 * t2:.2f} % "
+              "| extra core-hours | 80 % upper (x time) | wall-hours per replica | rounds |",
+              "|---|---|---|---|---|---|---|---|---|"]
+        for r in s["rows"]:
+            a, b = r["per_target"][f"{t1:.4f}"], r["per_target"][f"{t2:.4f}"]
+
+            def f(x, fmt):
+                return fmt.format(x) if plan3._fin(x) else "-"
+            flag = "" if b["within_extension_rules"] else " (beyond the frozen extension rules)"
+            L.append(f"| {r['observable']} | {f(100 * r['rel_se'], '{:.2f} %')} | {f(a['factor'], '{:.2f}')} | "
+                     f"{f(a['extra_core_hours'], '{:,.0f}')} | {f(b['factor'], '{:.2f}')}{flag} | "
+                     f"{f(b['extra_core_hours'], '{:,.0f}')} | {f(b['t_upper80'] / s['t_per_replica'], '{:.2f}')} | "
+                     f"{f(b.get('wall_hours_per_replica', float('nan')), '{:,.0f}')} | {b.get('rounds', '-')} |")
+        L.append("")
+    for t, scs in c["scenarios"].items():
+        L += [f"### Totals at {100 * float(t):.2f} %", "",
+              "| scenario | observable-specific core-hours | uniform core-hours (every state x the largest factor) | "
+              "largest factor | drivers |", "|---|---|---|---|---|"]
+        for k, v in scs.items():
+            drv = {}
+            for x in v["states"]:
+                drv[x["driver"]] = drv.get(x["driver"], 0) + 1
+            L.append(f"| {v['description']}{'' if v['complete'] else ' (incomplete: estimator missing for some states)'} | "
+                     f"{v['observable_specific_core_hours']:,.0f} | {v['uniform_core_hours']:,.0f} | "
+                     f"{v['uniform_factor']:.2f} | " + "; ".join(f"{n} ({m})" for n, m in drv.items()) + " |")
+        L.append("")
+    L += ["Extension rules of the frozen plan (unchanged): at most x4 per round, at most 4 rounds per phase, at most "
+          "600 core-hours per replica. Wall-hours per replica assume one core per replica (the runs restart from "
+          "checkpoints across job limits); more replicas instead of longer ones would cut the wall time at the cost of "
+          "new equilibrations. The factors rest on 8-replica SEs and are uncertain by about +-50 % (the 80 % upper "
+          "column). Requirements beyond the rules need a decision at the review, not a silent change.", ""]
+    return L
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--helfand", action="store_true", help="also the Einstein-Helfand estimate (reads currents.bin)")
@@ -586,9 +648,21 @@ def main(argv=None):
     p.add_argument("--out", default=os.path.join(HERE, "results", "stage3", "gkcheck"))
     p.add_argument("--production", default=None, help="production directory (default: the campaign's)")
     p.add_argument("--from-json", default=None, help="re-render gkcheck.md from an existing gkcheck.json (no trajectories)")
+    p.add_argument("--summary", default=None,
+                   help="Stage-3 summary.json for the cost section (default: the campaign's, else results/stage3/latest)")
     a = p.parse_args(argv)
+    summary_path = a.summary
+    if summary_path is None:
+        for cand in (stage3.sdir("summary.json"), os.path.join(HERE, "results", "stage3", "latest", "summary.json")):
+            if os.path.exists(cand):
+                summary_path = cand
+                break
     if a.from_json:
         doc = json.load(open(a.from_json))
+        if a.summary:
+            doc["viscosity_cost"] = cost_section(doc, io.read_json(a.summary))
+            with open(a.from_json, "w") as f:
+                json.dump(doc, f, indent=1, default=float)
         with open(os.path.join(os.path.dirname(os.path.abspath(a.from_json)), "gkcheck.md"), "w") as f:
             f.write(markdown(doc))
         return 0
@@ -614,6 +688,9 @@ def main(argv=None):
            "pooled": {q: {str(m): pooled(states, q, m) for m in (5.0, 10.0)} for q in QUANTITIES},
            "common_barriers": {q: common_cutoff_barriers(states, q) for q in QUANTITIES},
            "barrier9_predictions": barrier9_predictions(states)}
+    if summary_path and os.path.exists(summary_path):
+        doc["viscosity_cost"] = cost_section(doc, io.read_json(summary_path))
+        doc["viscosity_cost"]["summary_path"] = summary_path
     os.makedirs(a.out, exist_ok=True)
     with open(os.path.join(a.out, "gkcheck.json"), "w") as f:
         json.dump(doc, f, indent=1, default=float)

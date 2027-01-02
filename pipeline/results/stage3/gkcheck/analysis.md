@@ -246,3 +246,88 @@ are too noisy to decide.
   for the phase-1 review on longer viscosity sampling.
 * Next, after phase 1 is complete: the same analysis for all 12 models and
   the barrier-9 predictions (`./full.sh helfand-s3`, no `--states`).
+
+## Decisions of the project lead (2027-01-02, after the D2 Helfand results)
+
+* The D2 Helfand checks are accepted. The simulation campaign and the
+  frozen primary estimator are retained unchanged.
+* After phase 1: the identical Helfand analysis for all 12 models, and the
+  barrier-9 predictions evaluated as recorded above.
+* For the phase-1 review: quantify the cost of converged viscosity at
+  longer observation windows, and consider observable-specific phase-2
+  extensions rather than extending every state equally.
+* No conclusion that eta is barrier-dependent or barrier-independent until
+  the long-time estimator sensitivity is resolved. The short-cutoff results
+  are kept, with their convergence limitation stated.
+* Potentials, density, time step and acceptance criteria are not modified.
+  No further production is proposed before the complete phase-1 review.
+
+Implemented:
+
+* The Stage-3 report (`patchy/plan_text.py`, display only; the summary,
+  values and verdicts are unchanged) states the eta convergence
+  limitation after the transport table and in the influence tables, and
+  marks each eta barrier verdict "provisional: short-cutoff eta, not
+  converged at long times". The barrier table's separator row is fixed:
+  it had 6 columns under a 7-column header.
+* `gk_check.py` adds the cost section (`patchy/visc_cost.py`,
+  `tests/test_visc_cost.py`) from the campaign's summary.json.
+
+## Cost of converged viscosity at longer windows: interim preview (D2 only)
+
+Preliminary numbers from the D2 Helfand output and the interim summary of
+2027-01-01. The review numbers come from the same code on the complete
+phase-1 data. Model:
+* the relative SE at a fixed window falls as 1/sqrt(total production);
+* the factors rest on 8-replica SEs (80 % upper bound about 1.8 x the time);
+* about 0.43 core-hours per 1000 time units per replica.
+
+Time factor and extra core-hours (8 replicas) to reach 1.5 % per state:
+
+| state | eta frozen (t_cut) | GK cutoff 300 | Helfand 300-1000 | GK cutoff 1000 | Helfand 1000-3000 |
+|---|---|---|---|---|---|
+| D2_dW6.5 | x1.16, 23 | x3.4, 346 | x3.1, 302 | x3.6, 381 | x16.6, 2,263 |
+| D2_dW7 | x1.00, 0 | x1.3, 55 | x2.7, 307 | x3.9, 525 | x23.4, 4,049 |
+| D2_dW8 | x1.00, 0 | x2.1, 284 | x5.7, 1,213 | x9.9, 2,306 | x13.7, 3,291 |
+
+D2 totals at 1.5 %, in core-hours:
+
+| scenario | observable-specific (each state to its own need) | uniform (every state x the largest factor) |
+|---|---|---|
+| frozen estimators, all observables | 589 | 1,785 |
+| eta from the Helfand slope 300-1000 | 2,065 | 2,732 |
+| eta from the Helfand slope 1000-3000 | 9,603 | 13,142 |
+
+At 1.27 % (80 % power of the +-5 % barrier test): 1,054, 3,113 and 13,627
+core-hours observable-specific.
+
+Rough scale for all 12 states, about 4 x D2 (not a result):
+
+| eta window | core-hours at 1.5 % |
+|---|---|
+| 300-1000 | about 8,000 |
+| 1000-3000 | about 40,000 |
+
+For comparison, the approved phase-2 production is 7,634 core-hours
+(upper 12,251). Serial wall time per replica is about 80-260 h for
+300-1000 and 420-740 h for 1000-3000. The chain restarts across job limits;
+more replicas instead would need new equilibrations.
+
+Reading, for the review and not a decision:
+* The 300-1000 window roughly doubles the approved phase-2 production.
+* The 1000-3000 window is about five times it.
+* An observable-specific extension (only the states and observables that
+  need it, to their own length) costs 25-65 % less than a uniform one in
+  these numbers.
+* The window needed depends on where the integral converges. That is what
+  the 12-model Helfand analysis has to show.
+
+## After phase 1 (procedure)
+
+1. `./full.sh helfand-s3` runs the Helfand analysis for all finished
+   states with the same code and fixed windows. It also evaluates the
+   barrier-9 predictions and writes the cost section from the phase-1
+   summary.json.
+2. The output goes to `pipeline/results/stage3/gkcheck/` and is committed.
+3. The review then combines it with the phase-1 report. No production run
+   is proposed before that.

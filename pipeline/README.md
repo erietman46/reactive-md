@@ -349,8 +349,9 @@ read-only, nothing in the campaign changed)**:
 * `./full.sh helfand-s3 [--states ...] [--out DIR]` runs `gk_check.py
   --helfand` as a batch job (pipeline/slurm/gkcheck.sh): the Einstein-Helfand
   analysis of eta (patchy/helfand.py; curves, window slopes, offsets, drift,
-  restart artefacts, blocks) and the evaluation of the recorded barrier-9
-  predictions.
+  restart artefacts, blocks), the evaluation of the recorded barrier-9
+  predictions, and the cost of converged eta at longer windows per state and
+  observable (patchy/visc_cost.py; from the campaign's summary.json).
 * `gk_check.py` (`./full.sh gkcheck-s3 [--states ...]`) →
   `results/stage3/gkcheck/gkcheck.md` (run on the cluster, where the
   correlation functions are): the running Green-Kubo integrals of

@@ -446,6 +446,18 @@ round because it takes the shortest replica as the current length. Tests:
 `tests/test_stage3_campaign.py` (a pilot with a leftover longer target;
 fails on the old code) and `test_an_extension_never_shortens_a_replica`.
 
+**Helfand analysis of the 9 finished states (interim, 2027-01-02).** The
+cluster output in `results/stage3/gkcheck/` covers D2-D4 at barriers 6.5,
+7 and 8. It is interpreted in `analysis.md`:
+* all numerical checks are clean; repairing the outliers changes eta by
+  <= 0.01 %;
+* there is no general tail (p = 0.13);
+* the barrier-6.5 tail pattern persists on the same data (post hoc);
+* the eta barrier comparison depends on the window.
+
+The cost preview from these 9 states is in `analysis.md`. The final
+12-model run follows phase 1, and the barrier-9 predictions are pending.
+
 **Phase-1 review preparation: viscosity cost and the eta label
 (2027-01-02).** The project lead accepted the D2 Helfand checks and
 retained the campaign and the frozen estimator. Added:

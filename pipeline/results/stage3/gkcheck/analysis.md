@@ -331,3 +331,84 @@ Reading, for the review and not a decision:
 2. The output goes to `pipeline/results/stage3/gkcheck/` and is committed.
 3. The review then combines it with the phase-1 report. No production run
    is proposed before that.
+
+## Helfand analysis, 9 finished states (interim, 2027-01-02; phase 1 incomplete)
+
+Input: `gkcheck.json` and `gkcheck.md` from `./full.sh helfand-s3`
+(cluster, 2027-01-02T11:47, commit 5283091). Scope: D2, D3 and D4 at
+barriers 6.5, 7 and 8. Still unfinished: the barrier-9 states and the
+N = 8000 size states. This run is not the final 12-model analysis; that
+repeats after phase 1. The barrier-9 predictions are pending.
+
+### Checks (all 9 states)
+
+| check | result |
+|---|---|
+| GK against the Helfand local slope at t_cut | GK higher by +0.10 to +0.34 % in every state: a small correlator systematic of one sign, which cancels in comparisons and is far below the 1.5 % target |
+| stress offsets | chi^2 p = 0.07-0.96; halves p = 0.10-0.87 |
+| energy drift | <= 2e-4 per particle over the run |
+| increment outliers | present in D2 (largest 40-57 SD), rarer in D3 and D4 (18-33 SD). Repairing every increment above 30 SD changes the Helfand slopes by <= 0.01 %, so the outliers are irrelevant for eta |
+| second against first half | 18 tests, the largest z = 2.1 (D4_dW8); one or two near 2 is what chance gives |
+
+### Tail beyond the short cutoff (Helfand slope 300-1000 minus 100-300)
+
+| barrier | D2 | D3 | D4 |
+|---|---|---|---|
+| 6.5 | +5.2 +- 2.0 % | +2.4 +- 2.1 % | +3.1 +- 2.1 % |
+| 7 | -3.1 +- 1.7 % | +0.1 +- 1.9 % | -0.1 +- 2.0 % |
+| 8 | +1.1 +- 2.5 % | +0.3 +- 2.8 % | -0.1 +- 1.7 % |
+
+* Over all 9 states: chi^2 = 13.9 on 9 dof (p = 0.13), pooled
+  +0.8 +- 0.7 %. There is no significant general tail.
+* Barrier 6.5: +3.6 +- 1.2 %; barriers 7 and 8: -0.6 +- 0.8 %
+  (difference z about 2.9). **Caveat:** the grouping was chosen post hoc,
+  on the same trajectories as the Green-Kubo observation that suggested it.
+  This is a consistent re-expression of one observation, not a new test.
+  The out-of-sample test is the recorded barrier-9 predictions.
+
+### eta barrier comparison by estimator (I(barrier) / I(6.5) - 1; same data in every column)
+
+| family, barrier | frozen GK | Helfand 100-300 | Helfand 300-1000 | MSD/2t at 1000 | Helfand 1000-3000 |
+|---|---|---|---|---|---|
+| D2, 7 | +5.1 +- 2.0 | +5.8 +- 2.4 | -2.6 +- 3.5 | -0.5 +- 2.9 | -2.0 +- 9.3 |
+| D2, 8 | +5.9 +- 2.5 | +6.0 +- 3.0 | +1.9 +- 4.5 | +2.9 +- 3.8 | +2.8 +- 8.5 |
+| D3, 7 | -2.4 +- 1.7 | -2.7 +- 2.6 | -4.9 +- 3.5 | -4.5 +- 3.0 | -13.0 +- 6.9 |
+| D3, 8 | -2.2 +- 1.8 | -2.2 +- 2.9 | -4.2 +- 4.6 | -3.5 +- 3.9 | -7.7 +- 6.1 |
+| D4, 7 | -4.1 +- 1.4 | -3.0 +- 2.2 | -6.0 +- 3.2 | -4.9 +- 2.6 | -9.0 +- 5.0 |
+| D4, 8 | -0.6 +- 1.2 | -1.0 +- 1.6 | -4.1 +- 3.4 | -3.0 +- 2.8 | -8.5 +- 6.1 |
+
+(All values in %.)
+
+Reading, with no conclusion on barrier dependence (project lead's
+instruction):
+* **The answer depends on the window.** In D3 and D4 the barriers 7 and 8
+  fall further below 6.5 as the window lengthens. In D2 the short-window
+  excess of 7 and 8 disappears at long windows.
+* **The uncertainties grow too.** They rise from 1-3 % at short windows to
+  3-5 % (300-1000) and 5-9 % (1000-3000). None of the long-window
+  differences is decisive.
+* This is the long-time estimator sensitivity that has to be resolved
+  before any statement on the barrier dependence of eta.
+
+### Cost preview from the 9 states (for the review; nothing proposed)
+
+Same code as the final run (`patchy/visc_cost.py`), from this
+gkcheck.json and the interim summary of 2027-01-01. Computed in a scratch
+copy; the cluster files are unchanged.
+
+Extra core-hours to reach the target in the 9 states:
+
+| scenario | 1.5 %, own need | 1.5 %, all equally | 1.27 %, own need | 1.27 %, all equally |
+|---|---|---|---|---|
+| frozen estimators, all observables | 2,367 | 6,301 | 3,995 | 9,609 |
+| + eta from the Helfand slope 300-1000 | 6,165 | 12,125 | 9,442 | 17,731 |
+| + eta from the Helfand slope 1000-3000 | 24,955 | 46,399 | 35,629 | 65,543 |
+
+* With the frozen estimators, lambda (2-3 % now) drives 7 of the 9 states.
+* With eta at 300-1000, eta drives 6 of them; at 1000-3000 it drives all 9.
+* Extending only what each state needs costs about half of a uniform
+  extension in every scenario.
+* Scaled to 12 states (x 12/9, not a result): about 8,000 core-hours for
+  300-1000 and 33,000 for 1000-3000, both at 1.5 % and extending only what
+  each state needs. The approved phase-2 production is 7,634 core-hours
+  (upper 12,251).

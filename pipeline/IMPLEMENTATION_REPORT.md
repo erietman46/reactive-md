@@ -446,6 +446,26 @@ round because it takes the shortest replica as the current length. Tests:
 `tests/test_stage3_campaign.py` (a pilot with a leftover longer target;
 fails on the old code) and `test_an_extension_never_shortens_a_replica`.
 
+**Einstein-Helfand results for D2 (2027-01-02).** Source:
+`results/stage3/gkcheck_helfand/`; interpretation in
+`results/stage3/gkcheck/analysis.md`.
+* GK and Helfand agree: 0.1-0.3 % at t_cut (a correlator systematic of the
+  same sign in all states), inside the noise beyond.
+* No stress offsets (chi^2 p 0.07-0.44), no energy drift (<= 6e-5 per
+  particle per run), no non-stationarity (halves and blocks).
+* The increment-residual "restart artefact" flag was a mis-calibrated
+  screening threshold on a heavy-tailed quantity. G is exact (local
+  full-resolution runs give 4e-9; uninterrupted runs at production spacing
+  reach 67 SD), and stops and kills mid-production are
+  bit-exact: new Rust test
+  `an_md_run_stopped_and_killed_mid_production_resumes_bit_for_bit`. The
+  flag is replaced by tail counts and the eta change on repairing outliers.
+* The D2 tail is at noise level with opposite signs (+5.2, -3.1, +1.1 %).
+  The D2 barrier effect on eta (+5-6 % for barriers 7 and 8 over 6.5) holds
+  for all estimators up to lag about 300 and is undecided at lag 1000.
+
+The frozen estimator, criteria and campaign are unchanged.
+
 **Einstein-Helfand analysis of eta (option C, approved 2027-01-02).**
 `patchy/helfand.py` and `gk_check.py --helfand` (batch job `./full.sh
 helfand-s3`, `pipeline/slurm/gkcheck.sh`) compute, from the stored running

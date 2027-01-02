@@ -161,9 +161,12 @@ def helfand_eta(reps, e, tc, t_run):
     for c in e["common"]:
         if c["t"] in (300.0, 1000.0):
             est[f"GK cutoff {c['t']:g}"] = np.asarray(c["per_replica"], float)
+    repair = []
     for k, (a, b) in enumerate(windows):
         est[f"Helfand slope {a:g}-{b:g}"] = np.array([x["windows"][k]["raw"] for x in rr])
         est[f"Helfand slope {a:g}-{b:g}, mean removed"] = np.array([x["windows"][k]["mr"] for x in rr])
+        fix = np.array([x["windows"][k].get("outliers_repaired", float("nan")) for x in rr])
+        repair.append({"window": [a, b], "repaired_minus_raw": _paired(fix, est[f"Helfand slope {a:g}-{b:g}"], ref)})
     tau = np.asarray(rr[0]["curve"]["tau"])
     for t in (1000.0, 3000.0):
         if t <= tau[-1]:
@@ -195,7 +198,11 @@ def helfand_eta(reps, e, tc, t_run):
              "E_sd_per_particle": float(np.mean([x["drift"]["E_sd_per_particle"] for x in rr]))}
     integ = {"non_uniform_steps": int(sum(x["integrity"]["non_uniform_steps"] for x in rr)),
              "increment_outlier_z_max": float(max(x["integrity"]["increment_outlier_z_max"] for x in rr)),
-             "dt": rr[0]["integrity"]["dt"], "rows": [x["integrity"]["rows"] for x in rr]}
+             "dt": rr[0]["integrity"]["dt"], "rows": [x["integrity"]["rows"] for x in rr],
+             "outliers_above": {c: int(sum(x["integrity"].get("outliers_above", {}).get(c, 0) for x in rr))
+                                for c in ("10", "20", "30")},
+             "outlier_weight_max": float(max(x["integrity"].get("outlier_weight", 0.0) for x in rr)),
+             "repair": repair}
     blocks = {}
     for a, b in bw:
         key = f"{a:g}-{b:g}"
@@ -511,10 +518,17 @@ def helfand_markdown(doc):
               f"(max rate {dr['max_abs_dE_dt_per_particle']:.1e}; energy fluctuation {dr['E_sd_per_particle']:.1e} "
               f"per particle).",
               f"* Stored series: spacing {ig['dt']:.3g}, {min(ig['rows'])}-{max(ig['rows'])} rows, "
-              f"{ig['non_uniform_steps']} non-uniform steps; largest increment residual of G against the "
-              f"trapezoid of the stored values {ig['increment_outlier_z_max']:.1f} robust SD "
-              f"({'no restart artefact' if ig['increment_outlier_z_max'] < 30 and ig['non_uniform_steps'] == 0 else 'CHECK: possible restart artefact'}).",
+              f"{ig['non_uniform_steps']} non-uniform steps. Increments of G against the trapezoid of the "
+              f"stored values (heavy-tailed: stress spikes between stored rows; restarts are bit-exact by the "
+              f"Rust test): largest {ig['increment_outlier_z_max']:.1f} robust SD"
+              + (f"; above 10 / 20 / 30 SD: {ig['outliers_above']['10']} / {ig['outliers_above']['20']} / "
+                 f"{ig['outliers_above']['30']} (of {6 * sum(ig['rows'])} increments)" if "outliers_above" in ig else "")
+              + ".",
               ]
+        if ig.get("repair"):
+            L.append("* Effect on eta of replacing every increment beyond 30 SD by the trapezoid: "
+                     + "; ".join(f"slope {r['window'][0]:g}-{r['window'][1]:g} "
+                                 f"{100 * r['repaired_minus_raw']['relative']:+.3f} %" for r in ig["repair"]) + ".")
         for k, b in h["blocks"].items():
             d = b["second_minus_first_half"]
             L.append(f"* Sampling, slope {k}: SE from replicas {b['replica_se']:.4f}, from 4 blocks per replica "

@@ -105,7 +105,7 @@ Checks:
 
 * Stress offsets: sample means of the off-diagonal stresses against their expected spread 2 int C / t_run: chi^2 = 35.0 on 24 dof (p = 0.07); diagonal (traceless) ratio observed/expected 1.02; first against second half: chi^2 = 30.2 on 24 dof (p = 0.18). The sample-mean term pref sum w m^2 t at t = 1000 is 0.0072 +- 0.0021 (the size of the expected finite-run offset, removed in the 'mean removed' rows).
 * Energy drift: max |dE| over the run 2.82e-05 per particle (max rate 6.7e-10; energy fluctuation 6.5e-06 per particle).
-* Stored series: spacing 0.1, 420000-420000 rows, 0 non-uniform steps; largest increment residual of G against the trapezoid of the stored values 56.7 robust SD (CHECK: possible restart artefact).
+* Stored series: spacing 0.1, 420000-420000 rows, 0 non-uniform steps. Increments of G against the trapezoid of the stored values (heavy-tailed: stress spikes between stored rows; restarts are bit-exact by the Rust test): largest 56.7 robust SD.
 * Sampling, slope 107.52-322.56: SE from replicas 0.0021, from 4 blocks per replica 0.0027; second minus first half +6.4 % (z +1.4).
 * Sampling, slope 300-1000: SE from replicas 0.0032, from 4 blocks per replica 0.0052; second minus first half +5.3 % (z +0.5).
 
@@ -155,7 +155,7 @@ Checks:
 
 * Stress offsets: sample means of the off-diagonal stresses against their expected spread 2 int C / t_run: chi^2 = 24.3 on 24 dof (p = 0.44); diagonal (traceless) ratio observed/expected 1.31; first against second half: chi^2 = 23.3 on 24 dof (p = 0.50). The sample-mean term pref sum w m^2 t at t = 1000 is 0.0053 +- 0.0008 (the size of the expected finite-run offset, removed in the 'mean removed' rows).
 * Energy drift: max |dE| over the run 4.76e-05 per particle (max rate 9.1e-10; energy fluctuation 8.3e-06 per particle).
-* Stored series: spacing 0.1, 520000-520000 rows, 0 non-uniform steps; largest increment residual of G against the trapezoid of the stored values 40.2 robust SD (CHECK: possible restart artefact).
+* Stored series: spacing 0.1, 520000-520000 rows, 0 non-uniform steps. Increments of G against the trapezoid of the stored values (heavy-tailed: stress spikes between stored rows; restarts are bit-exact by the Rust test): largest 40.2 robust SD.
 * Sampling, slope 148.48-445.44: SE from replicas 0.0019, from 4 blocks per replica 0.0027; second minus first half -4.2 % (z -1.1).
 * Sampling, slope 300-1000: SE from replicas 0.0027, from 4 blocks per replica 0.0042; second minus first half -2.6 % (z -0.6).
 
@@ -205,7 +205,7 @@ Checks:
 
 * Stress offsets: sample means of the off-diagonal stresses against their expected spread 2 int C / t_run: chi^2 = 32.3 on 24 dof (p = 0.12); diagonal (traceless) ratio observed/expected 1.07; first against second half: chi^2 = 28.4 on 24 dof (p = 0.24). The sample-mean term pref sum w m^2 t at t = 1000 is 0.0031 +- 0.0007 (the size of the expected finite-run offset, removed in the 'mean removed' rows).
 * Energy drift: max |dE| over the run 5.90e-05 per particle (max rate 4.2e-10; energy fluctuation 1.2e-05 per particle).
-* Stored series: spacing 0.1, 750000-1420000 rows, 0 non-uniform steps; largest increment residual of G against the trapezoid of the stored values 50.8 robust SD (CHECK: possible restart artefact).
+* Stored series: spacing 0.1, 750000-1420000 rows, 0 non-uniform steps. Increments of G against the trapezoid of the stored values (heavy-tailed: stress spikes between stored rows; restarts are bit-exact by the Rust test): largest 50.8 robust SD.
 * Sampling, slope 143.36-430.08: SE from replicas 0.0026, from 4 blocks per replica 0.0018; second minus first half +2.4 % (z +0.9).
 * Sampling, slope 300-1000: SE from replicas 0.0044, from 4 blocks per replica 0.0033; second minus first half -2.4 % (z -0.4).
 

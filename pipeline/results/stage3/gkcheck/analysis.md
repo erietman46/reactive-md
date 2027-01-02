@@ -138,3 +138,111 @@ expected.
   same precision, which weighs on the choice of the phase-2 target.
 * C (approved 2027-01-02, see the plan above): the Einstein-Helfand analysis,
   D2 family now, all 12 models after phase 1.
+
+## Einstein-Helfand results, D2 family (2027-01-02)
+
+Input: `results/stage3/gkcheck_helfand/` (cluster job 2562546, commit
+dc0a550; D2_dW6.5, D2_dW7, D2_dW8, 8 replicas each). The frozen Green-Kubo
+estimator remains the primary phase-1 estimator. Helfand and Green-Kubo use
+the same trajectories, so the agreement below is a check of the numerics,
+**not** independent statistical confirmation.
+
+### Numerics
+
+The Green-Kubo running integral (multiple-tau correlator) and the Helfand
+local slope (exact stored integrals) agree:
+
+* At t_cut, GK is higher by +0.25 +- 0.04, +0.10 +- 0.12 and
+  +0.28 +- 0.06 %. This is a small systematic of the correlator. It has the
+  same sign and size in all three states, so it cancels in the barrier
+  comparison, and it is far below the 1.5 % target.
+* At 300-3000 the two agree within 0.1-1.3 %, inside the noise.
+
+So the tail seen in Green-Kubo is not an artefact of the correlator. The
+Helfand window slopes reproduce it: for D2_dW6.5, slope 300-1000 is
++5.2 % against the frozen value (z 1.9), and GK at 1000 is +7.9 % (z 2.7).
+
+### Offsets, drift, integrity
+
+* **Stress offsets: none.** The sample means of the off-diagonal stresses
+  are consistent with their expected finite-run spread: chi^2 = 35.0, 24.3
+  and 32.3 on 24 dof (p = 0.07, 0.44, 0.12). The diagonal ratios are 1.02,
+  1.31 and 1.07. First against second half: p = 0.18, 0.50, 0.24.
+  Removing each replica's mean changes the 300-1000 slope by -1.0 +- 1.2,
+  -0.6 +- 0.5 and -0.2 +- 0.3 %. The tail is not caused by residual offsets.
+* **Energy drift: negligible.** |dE| over the run is at most 6e-5 per
+  particle (rate <= 1e-9 per particle per time unit).
+* **Integrity.** The stored grid is uniform in every replica. The report
+  file from the cluster says "CHECK: possible restart artefact" because the
+  largest increment residual of G was 28-57 robust SD. The screening
+  threshold (30) was mis-calibrated, and the flag is not a defect:
+  - the residual compares the engine's integral (every current sample,
+    0.005) with the trapezoid of the rows stored every 0.1, so it is
+    heavy-tailed whenever the stress has short spikes (collisions, bond
+    vibration) between stored rows;
+  - the maximum is similar in all 24 replicas, whatever their number of
+    restarts;
+  - two local D2_dW6.5 runs at production dt and sampling (300 time units
+    each, no restart) that store every current sample give
+    |dG - trapezoid| <= 4e-9 of the increment spread, so G is exact.
+    Subsampled to the production spacing 0.1 (all 20 phases, 720,000
+    increments), the same uninterrupted runs give a largest residual of 67
+    SD. 1,333, 218 and 60 increments lie above 10, 20 and 30 SD, where a
+    Gaussian would give none. That is more extreme than the cluster runs
+    (28-57), so the cluster values are what the physics gives;
+  - a new Rust test (`an_md_run_stopped_and_killed_mid_production_resumes_bit_for_bit`)
+    shows that wall-time stops (12+ segments) and hard kills mid-production
+    reproduce every series, including G, byte for byte.
+
+  The flag text is replaced by the tail counts and by the change of eta when
+  all increments above 30 SD are replaced by the trapezoid; both appear from
+  the next run on. `gkcheck_helfand/gkcheck.md` was re-rendered from the
+  cluster's unchanged `gkcheck.json` with the new wording
+  (`gk_check.py --from-json`).
+
+### Sampling
+
+* Block SEs (4 blocks per replica) agree with the replica SEs (ratio
+  0.7-1.6). The second half against the first half of the runs differs by
+  z <= 1.4. There is no sign of non-stationarity.
+* **The tail is at the noise level, with opposite signs.** The change from
+  the 100-300 to the 300-1000 Helfand window:
+
+  | state | change |
+  |---|---|
+  | D2_dW6.5 | +5.2 +- 2.0 % (z +2.6) |
+  | D2_dW7 | -3.1 +- 1.7 % (z -1.8) |
+  | D2_dW8 | +1.1 +- 2.5 % (z +0.4) |
+
+  That is chi^2 = 10.2 on 3 dof with normal z (p = 0.02). With 8 replicas
+  the z values are Student-t with 7 dof, which makes this less significant.
+  A real slow contribution cannot make the integral fall: in a dilute gas
+  the stress correlation does not turn negative at long times. So the
+  D2_dW7 decrease is noise of the same size as the D2_dW6.5 increase.
+  Insufficient sampling at lags >= 300 is the simplest explanation: the
+  replica SE there is 2-4 %, the size of the effects in question.
+
+### D2 barrier comparison by estimator (I(barrier) / I(6.5) - 1)
+
+| estimator | 7 vs 6.5 | 8 vs 6.5 |
+|---|---|---|
+| frozen GK | +5.1 +- 2.0 % | +5.9 +- 2.5 % |
+| Helfand 100-300 | +5.8 +- 2.4 % | +6.0 +- 3.0 % |
+| Helfand 300-1000 | -2.6 +- 3.5 % | +1.9 +- 4.5 % |
+| MSD/2t at 1000 | -0.5 +- 2.9 % | +2.9 +- 3.8 % |
+| GK cutoff 1000 | -8.4 +- 3.8 % | 0.0 +- 5.5 % |
+
+The rows are the same data and not independent. All estimators up to lag
+about 300 agree that eta at barriers 7 and 8 is 5-6 % above barrier 6.5.
+Those reaching lag 1000 are consistent with that and also with zero; they
+are too noisy to decide.
+
+### Status
+
+* The frozen estimator is unchanged and stays primary.
+* Resolved: numerical artefacts, offsets, drift and restarts.
+* Not resolved: whether the D2 barrier effect on eta survives beyond lag
+  about 300. With the present data it cannot be decided. That is the input
+  for the phase-1 review on longer viscosity sampling.
+* Next, after phase 1 is complete: the same analysis for all 12 models and
+  the barrier-9 predictions (`./full.sh helfand-s3`, no `--states`).

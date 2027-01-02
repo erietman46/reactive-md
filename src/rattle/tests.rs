@@ -664,6 +664,88 @@ fn an_extended_monte_carlo_production_equals_a_longer_run() {
 }
 
 #[test]
+fn an_md_run_stopped_and_killed_mid_production_resumes_bit_for_bit() {
+    // The cluster runs are cut by wall-time limits and occasionally killed:
+    // a clean stop writes a checkpoint at the stop; a kill leaves series rows
+    // written after the last checkpoint, which the restart discards. Either
+    // way every series (including the running integrals G_* of the stress,
+    // the Helfand moments) equals that of an uninterrupted run.
+    let base = std::env::temp_dir().join(format!("rattle_md_restart_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let cfg = |wall: f64, every: u64| -> super::config::RunConfig {
+        serde_json::from_value(serde_json::json!({
+            "id": "rs", "model_id": "D2_dW6.5",
+            "model": {"eps_b": 9.236_929_430_277_716, "u_h": -0.592_168_878_365_363_8, "r_b": 0.6, "r_h": 0.85,
+                      "r_c": 2.5, "theta_in_deg": 24.0, "theta_out_deg": 30.0},
+            "mechanics": {"m_a": 0.5, "m_b": 0.5, "l": 1.0}, "n": 64, "density": 0.05, "temperature": 1.0,
+            "seed": 3, "dt": 0.0002, "skin": 0.3, "init": {"from": "lattice"},
+            "stages": [
+                {"name": "prep", "kind": {"type": "langevin", "gamma": 1.0}, "time": 0.4, "sample": false,
+                 "rescale_at_start": false},
+                {"name": "prod", "kind": {"type": "nve"}, "time": 2.0, "sample": true, "rescale_at_start": false}],
+            "sampling": {"bond_cutoffs": [0.835_774_741_120_062, 0.9], "primary": 0, "thermo_every": 50,
+                         "currents_every": 5, "series_every": 4, "bonds_every": 50, "kinetics_every": 5,
+                         "structure_every": 500, "diffusion_every": 100},
+            "checkpoint": {"every_steps": every, "every_seconds": 0.0, "max_wall_seconds": wall}
+        }))
+        .unwrap()
+    };
+    let stop = crate::simulation::status::Stop::new();
+    let (whole, stopped, killed) = (
+        base.join("whole"),
+        base.join("stopped"),
+        base.join("killed"),
+    );
+    assert_eq!(
+        super::run::run_md(&cfg(0.0, 3000), &whole, &stop).unwrap(),
+        0
+    );
+    // stopped by the wall-time limit every 1000 steps: 12 segments
+    let mut segments = 0;
+    loop {
+        segments += 1;
+        match super::run::run_md(&cfg(1e-9, 3000), &stopped, &stop).unwrap() {
+            0 => break,
+            2 => assert!(segments < 100),
+            c => panic!("exit {c}"),
+        }
+    }
+    assert!(segments > 5, "{segments} segments");
+    // killed: stopped once, then rows appended after the checkpoint (written before the kill)
+    assert_eq!(
+        super::run::run_md(&cfg(1e-9, 3000), &killed, &stop).unwrap(),
+        2
+    );
+    for f in ["thermo.bin", "currents.bin", "bonds.bin"] {
+        let mut b = std::fs::read(killed.join(f)).unwrap();
+        let extra: Vec<u8> = b.iter().rev().take(8 * 64).copied().collect();
+        b.extend_from_slice(&extra);
+        std::fs::write(killed.join(f), b).unwrap();
+    }
+    let mut k = 0;
+    while super::run::run_md(&cfg(1e-9, 3000), &killed, &stop).unwrap() == 2 {
+        k += 1;
+        assert!(k < 100);
+    }
+    for dir in [&stopped, &killed] {
+        for f in [
+            "thermo.bin",
+            "currents.bin",
+            "bonds.bin",
+            "events.bin",
+            "state.json",
+        ] {
+            let (a, b) = (
+                std::fs::read(dir.join(f)).unwrap(),
+                std::fs::read(whole.join(f)).unwrap(),
+            );
+            assert!(a == b, "{} {f} differs", dir.display());
+        }
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
 fn a_longer_last_md_stage_extends_a_completed_run_exactly() {
     // A finished MD run whose last stage is lengthened continues from its
     // checkpoint (the open bond events were not censored in it): series,

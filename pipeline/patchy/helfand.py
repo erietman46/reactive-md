@@ -65,21 +65,39 @@ def _slope(tau, y):
     return float(np.linalg.lstsq(A, y, rcond=None)[0][0])
 
 
+OUTLIER_Z = 30.0
+
+
 def integrity(t, G, P):
     """Time grid and running-integral checks: non-uniform steps, and the
-    increments of G against the trapezoid of the stored instantaneous values
-    (they differ by the finer integration of the engine; a restart or a lost
-    row shows as an outlier)."""
+    increments of G against the trapezoid of the stored instantaneous values.
+    They differ because the engine integrates at every current sample and
+    the storage is coarser: short stress spikes (collisions, bond vibration)
+    between stored rows give a heavy-tailed residual, so outliers alone do
+    not indicate a defect (restarts are bit-exact: Rust test
+    an_md_run_stopped_and_killed_mid_production_resumes_bit_for_bit).
+    Returns the tail counts and the repaired integrals (increments beyond
+    OUTLIER_Z robust SD replaced by the trapezoid), whose effect on eta is
+    reported by `replica`."""
     dt = np.diff(t)
     h = float(np.median(dt))
     bad_steps = int(np.sum(np.abs(dt - h) > 1e-6 * max(h, 1e-300)))
-    zmax = 0.0
+    zmax, counts, repaired, frac = 0.0, {10: 0, 20: 0, 30: 0}, {}, 0.0
     for k in G:
-        r = np.diff(G[k]) - 0.5 * dt * (P[k][1:] + P[k][:-1])
+        inc = np.diff(G[k])
+        trap = 0.5 * dt * (P[k][1:] + P[k][:-1])
+        r = inc - trap
         mad = float(np.median(np.abs(r - np.median(r)))) * 1.4826
-        if mad > 0:
-            zmax = max(zmax, float(np.max(np.abs(r - np.median(r))) / mad))
-    return {"dt": h, "rows": int(len(t)), "non_uniform_steps": bad_steps, "increment_outlier_z_max": zmax}
+        z = np.abs(r - np.median(r)) / mad if mad > 0 else np.zeros_like(r)
+        zmax = max(zmax, float(z.max()))
+        for c in counts:
+            counts[c] += int(np.sum(z > c))
+        bad = z > OUTLIER_Z
+        frac = max(frac, float(np.sum(np.abs(r[bad]))) / max(float(np.sum(np.abs(inc))), 1e-300))
+        fixed = np.where(bad, trap, inc)
+        repaired[k] = np.concatenate([[G[k][0]], G[k][0] + np.cumsum(fixed)])
+    return ({"dt": h, "rows": int(len(t)), "non_uniform_steps": bad_steps, "increment_outlier_z_max": zmax,
+             "outliers_above": {str(c): v for c, v in counts.items()}, "outlier_weight": frac}, repaired)
 
 
 def replica(run_dir, windows, t_max, T_scale=1.0, blocks=4, block_windows=()):
@@ -97,12 +115,14 @@ def replica(run_dir, windows, t_max, T_scale=1.0, blocks=4, block_windows=()):
     pref = T_scale / (10.0 * V * Tt)
     G = {a: c[f"G_Pmol_{a}"] for a, _ in SHEAR_COMPONENTS}
     P = {a: traceless_pv(c, a) for a, _ in SHEAR_COMPONENTS}
-    out = {"dir": run_dir, "t_run": t_run, "integrity": integrity(t, G, P)}
+    integ, G_fix = integrity(t, G, P)
+    out = {"dir": run_dir, "t_run": t_run, "integrity": integ}
     h = out["integrity"]["dt"]
     lmax = min(int(t_max / h), len(t) - 2)
     lag = np.arange(lmax + 1) * h
     msd_raw = np.zeros(lmax + 1)
     msd_mr = np.zeros(lmax + 1)
+    msd_fix = np.zeros(lmax + 1)
     means, halves, d_comp = {}, {}, {}
     mid = len(t) // 2
     for a, w in SHEAR_COMPONENTS:
@@ -113,6 +133,7 @@ def replica(run_dir, windows, t_max, T_scale=1.0, blocks=4, block_windows=()):
         mr = _msd_fft(g)[: lmax + 1]
         msd_raw += w * mr
         msd_mr += w * _msd_fft(g - m * t)[: lmax + 1]
+        msd_fix += w * _msd_fft(G_fix[a] - G_fix[a][0])[: lmax + 1]
         sel = (lag >= windows[0][0]) & (lag <= windows[0][1])
         d_comp[a] = _slope(lag[sel], mr[sel]) / 2.0  # int_0^inf C_a, from the first window
     grid = np.unique(np.geomspace(h, lag[-1], N_GRID) // h * h)
@@ -134,7 +155,8 @@ def replica(run_dir, windows, t_max, T_scale=1.0, blocks=4, block_windows=()):
             continue
         out["windows"].append({"window": [a, b],
                                "raw": pref * _slope(lag[sel], msd_raw[sel]) / 2,
-                               "mr": pref * _slope(lag[sel], msd_mr[sel]) / 2 / (1 - (a + b) / t_run)})
+                               "mr": pref * _slope(lag[sel], msd_mr[sel]) / 2 / (1 - (a + b) / t_run),
+                               "outliers_repaired": pref * _slope(lag[sel], msd_fix[sel]) / 2})
     # offsets: sample means against their expected spread 2 int C / t_run
     out["offsets"] = {"means": means, "halves": halves, "int_C": d_comp,
                       "chi2_offdiag": float(sum(means[a] ** 2 / (2 * d_comp[a] / t_run) for a in OFF_DIAGONAL)),

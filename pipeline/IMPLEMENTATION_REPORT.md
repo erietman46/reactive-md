@@ -446,6 +446,15 @@ round because it takes the shortest replica as the current length. Tests:
 `tests/test_stage3_campaign.py` (a pilot with a leftover longer target;
 fails on the old code) and `test_an_extension_never_shortens_a_replica`.
 
+**Green-Kubo cutoff check on the cluster (2027-01-02).** `gk_check.py` on
+the 9 finished states (`results/stage3/gkcheck/`, interpretation in
+`analysis.md`): the D2_dW6.5 flag survives leave-one-out; eta rises beyond
+the plateau cutoff in general (+3.3 +- 1.4 % at 10 t_cut, 9 of 9 positive
+at 20 t_cut), more at barrier 6.5 (post hoc, z 2.4); the eta barrier
+comparison depends on the cutoff. lambda is not affected. Predictions for
+barrier 9 are recorded before its data. `gk_check.py --from-json` adds
+grouped tables without the trajectories. Nothing in the campaign changed.
+
 **Check of the self-diffusion reference and of the Green-Kubo cutoff
 (2027-01-01, after the interim phase-1 report; read-only).** The interim
 report showed D 16-20 % above its Chapman-Enskog reference in every state.

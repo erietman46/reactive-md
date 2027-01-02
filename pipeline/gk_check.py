@@ -175,6 +175,59 @@ def common_cutoff_barriers(states, q):
     return out
 
 
+def grouped(doc, q):
+    """Barrier 6.5 against barriers 7 and 8 (inverse-variance means of the
+    changes at m x t_cut, and the count of positive changes), and, at each
+    common cutoff, I(6.5) / mean(I(7), I(8)) - 1 per family and pooled.
+    Groupings fixed after the interim summary (2027-01-01): see analysis.md."""
+    out = {"multiples": [], "common": [], "rel_se_common": {}}
+    for m in (5.0, 10.0, 20.0):
+        rel, se, low = [], [], []
+        for s in doc["states"]:
+            e = s["quantities"].get(q, {})
+            r = next((x for x in e.get("multiples", []) if x["m"] == m), None)
+            if r and r["change"]["se"] > 0:
+                rel.append(r["relative"])
+                se.append(r["change"]["se"] / e["I_cut"]["mean"])
+                low.append(s["model"].endswith("dW6.5"))
+        if not rel:
+            continue
+        rel, se, low = np.array(rel), np.array(se), np.array(low)
+        w = 1 / se ** 2
+
+        def wm(mask):
+            return float(np.sum(w[mask] * rel[mask]) / np.sum(w[mask])), float(1 / math.sqrt(np.sum(w[mask])))
+        row = {"m": m, "all": wm(np.ones(len(rel), bool)), "positive": int(np.sum(rel > 0)), "n": int(len(rel))}
+        if low.any() and (~low).any():
+            a, b = wm(low), wm(~low)
+            row.update({"barrier_6.5": a, "others": b, "z_difference": (a[0] - b[0]) / math.hypot(a[1], b[1])})
+        out["multiples"].append(row)
+    st = {s["model"]: s for s in doc["states"] if s["N"] == 1000}
+    for t in COMMON:
+        fams = []
+        for fam in ("D2", "D3", "D4"):
+            try:
+                I = {dw: next(c for c in st[f"{fam}_dW{dw}"]["quantities"][q]["common"] if c["t"] == t)["I"]
+                     for dw in ("6.5", "7", "8")}
+            except (KeyError, StopIteration):
+                continue
+            o = (I["7"]["mean"] + I["8"]["mean"]) / 2
+            ose = math.hypot(I["7"]["se"], I["8"]["se"]) / 2
+            r = I["6.5"]["mean"] / o - 1
+            fams.append((fam, r, (1 + r) * math.hypot(I["6.5"]["se"] / I["6.5"]["mean"], ose / o)))
+        if fams:
+            w = np.array([1 / x[2] ** 2 for x in fams])
+            m_ = float(sum(x[1] / x[2] ** 2 for x in fams) / w.sum())
+            out["common"].append({"t": t, "families": fams, "pooled": (m_, float(1 / math.sqrt(w.sum())))})
+    for s in doc["states"]:
+        e = s["quantities"].get(q, {})
+        if e.get("converged"):
+            out["rel_se_common"][f"{s['model']} N{s['N']}"] = {
+                "t_cut": e["I_cut"]["se"] / e["I_cut"]["mean"],
+                **{f"{c['t']:g}": c["I"]["se"] / c["I"]["mean"] for c in e["common"] if c["t"] in (300.0, 1000.0)}}
+    return out
+
+
 def markdown(doc):
     L = ["# Green-Kubo cutoff check (Stage 3, read-only)", "",
          f"Generated {doc['time']}, commit `{doc['git_commit']}`. One procedure for every finished state; "
@@ -221,6 +274,23 @@ def markdown(doc):
                     r = next((x for x in rows if x["barrier"] == dw and x["t"] == t), None)
                     cells.append(f"{100 * r['relative']:+.1f}+-{100 * r['se']:.1f}" if r else "-")
                 L.append(f"| {fam} | {dw:g} | " + " | ".join(cells) + " |")
+        g = grouped(doc, q)
+        L += ["", f"### {q}: grouped (barrier 6.5 against 7 and 8)", "",
+              "| m x t_cut | all states | positive | barrier 6.5 | barriers 7, 8 | z of the difference |",
+              "|---|---|---|---|---|---|"]
+        for r in g["multiples"]:
+            L.append(f"| {r['m']:g} | {100 * r['all'][0]:+.2f} +- {100 * r['all'][1]:.2f} % | {r['positive']}/{r['n']} | "
+                     + (f"{100 * r['barrier_6.5'][0]:+.2f} +- {100 * r['barrier_6.5'][1]:.2f} % | {100 * r['others'][0]:+.2f} +- "
+                        f"{100 * r['others'][1]:.2f} % | {r['z_difference']:+.2f} |" if "others" in r else "- | - | - |"))
+        L += ["", "I(6.5) / mean(I(7), I(8)) - 1 at common cutoffs:", "",
+              "| t | D2 | D3 | D4 | pooled |", "|---|---|---|---|---|"]
+        for r in g["common"]:
+            cells = {f: f"{100 * x:+.1f} +- {100 * e:.1f}" for f, x, e in r["families"]}
+            L.append(f"| {r['t']:g} | " + " | ".join(cells.get(f, "-") for f in ("D2", "D3", "D4"))
+                     + f" | {100 * r['pooled'][0]:+.2f} +- {100 * r['pooled'][1]:.2f} (z {r['pooled'][0] / r['pooled'][1]:+.1f}) |")
+        L += ["", "Relative standard error of I at the state's cutoff and at common cutoffs 300 and 1000: "
+              + "; ".join(f"{k} {100 * v['t_cut']:.1f} / {100 * v.get('300', float('nan')):.1f} / "
+                          f"{100 * v.get('1000', float('nan')):.1f} %" for k, v in g["rel_se_common"].items()) + "."]
         if any("helfand" in s["quantities"].get(q, {}) for s in doc["states"]):
             L += ["", f"### {q}: Einstein-Helfand estimate (no cutoff choice) relative to I(t_cut)", "",
                   "| state | " + " | ".join(f"{m:g} t_cut" for m in MULTIPLES) + " |", "|---|" + "---|" * len(MULTIPLES)]
@@ -244,7 +314,13 @@ def main(argv=None):
     p.add_argument("--states", nargs="*", default=None, help="model ids (default: all finished states)")
     p.add_argument("--out", default=os.path.join(HERE, "results", "stage3", "gkcheck"))
     p.add_argument("--production", default=None, help="production directory (default: the campaign's)")
+    p.add_argument("--from-json", default=None, help="re-render gkcheck.md from an existing gkcheck.json (no trajectories)")
     a = p.parse_args(argv)
+    if a.from_json:
+        doc = json.load(open(a.from_json))
+        with open(os.path.join(os.path.dirname(os.path.abspath(a.from_json)), "gkcheck.md"), "w") as f:
+            f.write(markdown(doc))
+        return 0
     root = a.production or stage3.pdir()
     by = {}
     for d in sorted(glob.glob(os.path.join(root, "*"))):

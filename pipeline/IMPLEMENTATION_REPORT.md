@@ -446,6 +446,22 @@ round because it takes the shortest replica as the current length. Tests:
 `tests/test_stage3_campaign.py` (a pilot with a leftover longer target;
 fails on the old code) and `test_an_extension_never_shortens_a_replica`.
 
+**Phase-1 review preparation: viscosity cost and the eta label
+(2027-01-02).** The project lead accepted the D2 Helfand checks and
+retained the campaign and the frozen estimator. Added:
+* `patchy/visc_cost.py` and the cost section of `gk_check.py`, tested in
+  `tests/test_visc_cost.py`. Per state it gives the time factor,
+  core-hours, wall-hours, extension rounds and the 80 % upper bound needed
+  to bring each observable, and eta at longer windows, to 1.5 % or 1.27 %.
+  It compares observable-specific and uniform extension totals.
+* A display-only eta convergence limitation in the Stage-3 report, with
+  the eta barrier verdicts marked provisional. Values, verdicts and
+  criteria are unchanged; a test checks that the summary is untouched.
+* A fix to the barrier table's separator row.
+
+Interim D2 preview and the post-phase-1 procedure:
+`results/stage3/gkcheck/analysis.md`. No production run is proposed.
+
 **Einstein-Helfand results for D2 (2027-01-02).** Source:
 `results/stage3/gkcheck_helfand/`; interpretation in
 `results/stage3/gkcheck/analysis.md`.

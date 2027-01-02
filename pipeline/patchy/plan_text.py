@@ -272,6 +272,17 @@ def plan_markdown(P):
     return "\n".join(L)
 
 
+# Standing limitation of the frozen eta estimator (project lead, 2027-01-02):
+# display only; the collected values, verdicts and criteria are unchanged.
+ETA_LIMITATION = (
+    "**eta: convergence limitation.** The eta values are the frozen short-cutoff Green-Kubo estimates (plateau "
+    "cutoff t_cut of about 100-200). Beyond t_cut the running integral is not converged at the present precision "
+    "(results/stage3/gkcheck/analysis.md: the integrals at lags 300-3000 differ from the frozen values by up to "
+    "+-8 % with 2-7 % standard errors). The eta barrier verdicts below rest on the short-cutoff estimator and "
+    "are provisional: no conclusion that eta is barrier-dependent or barrier-independent is drawn until the "
+    "long-time estimator sensitivity is resolved.")
+
+
 def report_markdown(doc):
     c = doc["criteria"]
     L = ["# Stage 3 report (scope A)", "", f"Generated {doc['time']}, commit `{doc['git_commit']}`.", ""]
@@ -293,6 +304,7 @@ def report_markdown(doc):
         L.append(f"| {e['model']} | {e['N']} | {e['replicas']} | {e['t_per_replica']:,.0f} | "
                  f"{e['T_range'][0]:.3f}-{e['T_range'][1]:.3f} | {ci(tp['D'])} | {ci(tp['eta'])} | "
                  f"{ci(tp['lambda'])} | {ci(tp['lambda'].get('composition_adjusted'))} | {', '.join(flags) or '-'} |")
+    L += ["", ETA_LIMITATION]
     L += ["", "## Reaction kinetics (lasting dimers, T = 1)", "",
           "| model | N | plateau lag | k_f | k_b | lasting probability | lifetime | tau_chem | k_f all bonds |",
           "|---|---|---|---|---|---|---|---|---|"]
@@ -323,15 +335,16 @@ def report_markdown(doc):
                 L.append(f"| {mid} | {q} | - | - | +-{c['size_margin'][q]:.0%} | inconclusive (missing) |")
     L += ["", "## Barrier dependence within each family", "",
           "| family, quantity | barriers | total change | 90 % | supported margin | primary | verdict (+-margin) |",
-          "|---|---|---|---|---|---|"]
+          "|---|---|---|---|---|---|---|"]
     for k, bt in doc["barrier"].items():
         tr_ = bt.get("trend")
         if not tr_:
             L.append(f"| {k} | - | - | - | - | - | {bt['verdict']} ({bt.get('reason', '')}) |")
             continue
         rg = ", ".join(f"{w:g}" for w in bt.get("barriers", [])) or "-"
+        prov = " - provisional: short-cutoff eta, not converged at long times" if k.endswith(" eta") else ""
         L.append(f"| {k} | {rg} | {tr_['est']:+.3f} | [{tr_['ci90'][0]:+.3f}, {tr_['ci90'][1]:+.3f}] | "
-                 f"+-{tr_['supported_margin']:.3f} | {bt['primary']} | {bt['verdict']} (+-{bt['margin']:.0%}) |")
+                 f"+-{tr_['supported_margin']:.3f} | {bt['primary']} | {bt['verdict']} (+-{bt['margin']:.0%}){prov} |")
     L += ["", "Total change: of the straight-line fit over the barriers listed, relative to the mean (the plan's "
           "test uses 6.5, 7, 8, 9; fewer barriers while states are unfinished). Equivalent: the 90 % interval lies "
           "inside the margin. Inconclusive is not evidence of independence. The family verdicts are not corrected "
@@ -345,7 +358,8 @@ def report_markdown(doc):
         L.append(f"| {e['model']} N{e['N']} | {_f(r['D'], '{:.3f}')} | {_f(r['eta'], '{:.3f}')} | "
                  f"{_f(r['lambda'], '{:.3f}')} | {'yes' if th.get('project') else 'not supplied'} |")
     inf = doc["influences"]
-    L += ["", "## Influences, separately", "", "Equilibrium composition (share of q from the dimers at the MC "
+    L += ["", "## Influences, separately", "", "The eta rows of the tables below use the frozen short-cutoff eta and carry "
+          "its convergence limitation (see the transport section).", "", "Equilibrium composition (share of q from the dimers at the MC "
           "composition, within-state coefficient):", "", "| family, quantity | d q / d f_units | share |", "|---|---|---|"]
     for k, v in inf["composition"].items():
         if not plan3._fin(v["dq_df_se"]):

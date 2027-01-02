@@ -140,3 +140,10 @@ I(6.5) / mean(I(7), I(8)) - 1 at common cutoffs:
 
 Relative standard error of I at the state's cutoff and at common cutoffs 300 and 1000: D2_dW6.5 N1000 1.4 / 2.5 / 5.9 %; D2_dW7 N1000 3.1 / 4.1 / 5.6 %; D2_dW8 N1000 1.4 / 1.5 / 4.2 %; D3_dW6.5 N1000 2.3 / 3.1 / 5.3 %; D3_dW7 N1000 2.1 / 2.7 / 4.7 %; D3_dW8 N1000 2.4 / 3.2 / 7.7 %; D4_dW6.5 N1000 2.9 / 3.5 / 5.1 %; D4_dW7 N1000 2.5 / 2.6 / 4.2 %; D4_dW8 N1000 0.9 / 0.9 / 1.6 %.
 
+## Barrier-9 predictions (recorded 2027-01-02, evaluated as recorded)
+
+* P1: at 10 t_cut the eta tail change at barrier 9, averaged over the three families, is at most +3 %.
+  Pending (D2_dW9 not finished).
+* P2: with phase 1 complete, I(6.5) / mean(I(7), I(8), I(9)) - 1 at t = 1000, pooled over the families, is positive.
+  Pending (D2 not finished).
+

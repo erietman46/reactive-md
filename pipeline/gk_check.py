@@ -19,9 +19,15 @@ stage3.gk_window):
    state (a sensitivity analysis; the frozen estimator is unchanged);
 3. per-replica changes at 10 t_cut and the tail test with each replica
    left out (is one replica responsible?);
-4. optionally (--helfand) the Einstein-Helfand estimate from the stored
-   integrated currents at the same lags (an independent estimator of the
-   same coefficient, without a cutoff choice).
+4. optionally (--helfand) the Einstein-Helfand analysis of eta from the
+   stored running integrals of the stress (patchy/helfand.py): mean-square
+   curves, window slopes, fit-window sensitivity, replica and block
+   uncertainties, and checks for stress offsets, energy drift and restart
+   artefacts. It uses the same trajectories as Green-Kubo: agreement checks
+   the numerics, it is not independent confirmation. The frozen estimator
+   stays the primary one;
+5. the recorded barrier-9 predictions (analysis.md, 2027-01-02), evaluated
+   as recorded once the barrier-9 states are finished.
 
   python3 gk_check.py [--helfand] [--states D2_dW6.5 ...] [--out DIR]
 """
@@ -40,7 +46,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stage3  # noqa: E402
-from patchy import equilibrium as eq, io, plan3, transport as tr, workflow as wf  # noqa: E402
+from patchy import equilibrium as eq, helfand as hf, io, plan3, transport as tr, workflow as wf  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MULTIPLES = (1.0, 1.5, 2.0, 3.0, 5.0, 10.0, 20.0, 50.0)
@@ -101,7 +107,9 @@ def state_check(dirs, helfand=False):
             e["leave_one_out_z_10"] = loo
         # the frozen tail test, for reference (same inputs as collect)
         e["frozen_tail_test"] = plan3.slow_tail(lags, I, tc, e["I_cut"]["mean"], t_run, plan3.CRITERIA3["precision"][0])
-        if helfand:
+        if helfand and q == "eta":
+            e["helfand_eta"] = helfand_eta(reps, e, tc, t_run)
+        elif helfand:
             hv = []
             for r in reps:
                 hl, hc = tr.helfand_moments(r["dir"], HELFAND_KIND[q], "mol")
@@ -119,6 +127,138 @@ def state_check(dirs, helfand=False):
                         break
                     e["helfand"].append({"m": m, "t": t, "value": _stats(vals)})
         out["quantities"][q] = e
+    return out
+
+
+def helfand_windows(tc):
+    """Fit windows, fixed before the analysis (2027-01-02): the frozen plateau
+    window and the tail window in units of t_cut, and common windows."""
+    return [(tc, 3 * tc), (3 * tc, 10 * tc), (100.0, 300.0), (300.0, 1000.0), (1000.0, 3000.0)]
+
+
+def _paired(a, b, ref):
+    d = np.asarray(a, float) - np.asarray(b, float)
+    st = _stats(d)
+    return {**st, "relative": st["mean"] / ref, "z": st["mean"] / st["se"] if st["se"] > 0 else float("nan")}
+
+
+def helfand_eta(reps, e, tc, t_run):
+    """Einstein-Helfand analysis of eta for one state (see patchy/helfand.py)."""
+    windows = helfand_windows(tc)
+    t_max = min(0.1 * t_run, 5000.0)
+    windows = [w for w in windows if w[1] <= t_max]
+    if not windows:
+        return {"skipped": f"the run is too short for the fit windows (0.1 t_run = {t_max:.3g} < 3 t_cut)"}
+    bw = [(tc, 3 * tc), (300.0, 1000.0)]
+    rr = []
+    for r in reps:
+        scale = (r["res"]["temperature_target"] / r["T"]) ** plan3.GK_T_POWER["eta"]
+        rr.append(hf.replica(r["dir"], windows, t_max, T_scale=scale, blocks=4, block_windows=bw))
+    n = len(rr)
+    frozen = np.asarray(e["per_replica_cut"], float)
+    ref = float(frozen.mean())
+    est = {"GK frozen (t_cut)": frozen}
+    for c in e["common"]:
+        if c["t"] in (300.0, 1000.0):
+            est[f"GK cutoff {c['t']:g}"] = np.asarray(c["per_replica"], float)
+    for k, (a, b) in enumerate(windows):
+        est[f"Helfand slope {a:g}-{b:g}"] = np.array([x["windows"][k]["raw"] for x in rr])
+        est[f"Helfand slope {a:g}-{b:g}, mean removed"] = np.array([x["windows"][k]["mr"] for x in rr])
+    tau = np.asarray(rr[0]["curve"]["tau"])
+    for t in (1000.0, 3000.0):
+        if t <= tau[-1]:
+            est[f"Helfand coefficient MSD/2t at {t:g}"] = np.array(
+                [np.interp(t, x["curve"]["tau"], x["curve"]["coef_raw"]) for x in rr])
+    table = [{"estimator": k, "value": _stats(v), "minus_frozen": _paired(v, frozen, ref),
+              "per_replica": v.tolist()} for k, v in est.items()]
+    # Green-Kubo running integral against the Helfand local slope (the same quantity from the exact integrals)
+    lags, I, _ = stage3.gk_window(reps, "eta")
+    check = []
+    for t in (tc, 3 * tc, 300.0, 1000.0, 3000.0):
+        if t > tau[-1] / 1.25 or t > lags[-1]:
+            continue
+        gk = np.array([np.interp(t, lags, Ii) for Ii in I])
+        hl = np.array([np.interp(t, x["curve"]["tau"], x["curve"]["local_slope_raw"]) for x in rr])
+        check.append({"t": t, "gk": _stats(gk), "helfand_local_slope": _stats(hl), "difference": _paired(hl, gk, ref)})
+    curve = {"tau": tau.tolist()}
+    for key in ("coef_raw", "coef_mr", "local_slope_raw", "msd_raw"):
+        M = np.array([x["curve"][key] for x in rr])
+        curve[key] = {"mean": M.mean(0).tolist(), "se": (M.std(0, ddof=1) / math.sqrt(n)).tolist()}
+    chi2 = float(sum(x["offsets"]["chi2_offdiag"] for x in rr))
+    chi2h = float(sum(x["offsets"]["chi2_halves_offdiag"] for x in rr))
+    offsets = {"chi2_offdiag": chi2, "dof": 3 * n, "p": hf.chi2_sf(chi2, 3 * n),
+               "chi2_halves_offdiag": chi2h, "p_halves": hf.chi2_sf(chi2h, 3 * n),
+               "ratio_diag_mean": float(np.mean([x["offsets"]["ratio_diag"] for x in rr])),
+               "offset_term_at_1000": _stats([x["offsets"]["offset_term_at_1000"] for x in rr])}
+    drift = {"max_abs_dE_over_run_per_particle": float(max(abs(x["drift"]["dE_over_run_per_particle"]) for x in rr)),
+             "max_abs_dE_dt_per_particle": float(max(abs(x["drift"]["dE_dt_per_particle"]) for x in rr)),
+             "E_sd_per_particle": float(np.mean([x["drift"]["E_sd_per_particle"] for x in rr]))}
+    integ = {"non_uniform_steps": int(sum(x["integrity"]["non_uniform_steps"] for x in rr)),
+             "increment_outlier_z_max": float(max(x["integrity"]["increment_outlier_z_max"] for x in rr)),
+             "dt": rr[0]["integrity"]["dt"], "rows": [x["integrity"]["rows"] for x in rr]}
+    blocks = {}
+    for a, b in bw:
+        key = f"{a:g}-{b:g}"
+        B = np.array([[blk.get(key, float("nan")) for blk in x["blocks"]] for x in rr])
+        if not np.isfinite(B).all():
+            continue
+        first, second = B[:, :2].mean(1), B[:, 2:].mean(1)
+        blocks[key] = {"replica_se": _stats(B.mean(1))["se"], "block_se": float(B.std(ddof=1) / math.sqrt(B.size)),
+                       "mean_of_blocks": float(B.mean()), "second_minus_first_half": _paired(second, first, ref)}
+    return {"windows": windows, "t_max": t_max, "estimators": table, "gk_vs_local_slope": check, "curve": curve,
+            "offsets": offsets, "drift": drift, "integrity": integ, "blocks": blocks,
+            "per_replica": [{k: x[k] for k in ("dir", "t_run", "integrity", "windows", "offsets", "drift", "blocks")}
+                            for x in rr]}
+
+
+# Recorded 2027-01-02 in results/stage3/gkcheck/analysis.md before any barrier-9 state finished; evaluated
+# as recorded, never adjusted. Operational form, fixed the same day, also before any barrier-9 data: the
+# "mean over the three families" is the inverse-variance mean (the headline statistic of analysis.md;
+# the plain mean is shown too), and "positive" means a positive point estimate (its z is shown).
+PREDICTIONS = {
+    "P1": "at 10 t_cut the eta tail change at barrier 9, averaged over the three families, is at most +3 %",
+    "P2": "with phase 1 complete, I(6.5) / mean(I(7), I(8), I(9)) - 1 at t = 1000, pooled over the families, "
+          "is positive",
+}
+
+
+def barrier9_predictions(states):
+    st = {s["model"]: s for s in states if s["N"] == 1000}
+    fams = ("D2", "D3", "D4")
+    out = {"recorded": PREDICTIONS}
+    rel, se = [], []
+    for f in fams:
+        e = st.get(f"{f}_dW9", {}).get("quantities", {}).get("eta", {})
+        r = next((x for x in e.get("multiples", []) if x["m"] == 10.0), None)
+        if r is None:
+            out["P1"] = {"status": "pending", "missing": f"{f}_dW9"}
+            break
+        rel.append(r["relative"])
+        se.append(r["change"]["se"] / e["I_cut"]["mean"])
+    else:
+        w = 1 / np.asarray(se) ** 2
+        m = float(np.sum(w * rel) / w.sum())
+        out["P1"] = {"status": "evaluated", "inverse_variance_mean": m, "se": float(1 / math.sqrt(w.sum())),
+                     "plain_mean": float(np.mean(rel)), "per_family": dict(zip(fams, rel)), "holds": m <= 0.03}
+    vals = []
+    for f in fams:
+        try:
+            I = {dw: next(c for c in st[f"{f}_dW{dw}"]["quantities"]["eta"]["common"] if c["t"] == 1000.0)["I"]
+                 for dw in ("6.5", "7", "8", "9")}
+        except (KeyError, StopIteration):
+            out["P2"] = {"status": "pending", "missing": f}
+            return out
+        o = (I["7"]["mean"] + I["8"]["mean"] + I["9"]["mean"]) / 3
+        ose = math.sqrt(I["7"]["se"] ** 2 + I["8"]["se"] ** 2 + I["9"]["se"] ** 2) / 3
+        r = I["6.5"]["mean"] / o - 1
+        vals.append((f, r, (1 + r) * math.hypot(I["6.5"]["se"] / I["6.5"]["mean"], ose / o)))
+    w = np.array([1 / v[2] ** 2 for v in vals])
+    m = float(sum(v[1] / v[2] ** 2 for v in vals) / w.sum())
+    sem = float(1 / math.sqrt(w.sum()))
+    complete = all(s["replicas"] >= 8 for k, s in st.items() if k.split("_dW")[0] in fams)
+    out["P2"] = {"status": "evaluated" if complete else "provisional (not all replicas finished)",
+                 "pooled": m, "se": sem, "z": m / sem, "per_family": {v[0]: (v[1], v[2]) for v in vals},
+                 "holds": m > 0}
     return out
 
 
@@ -151,7 +291,7 @@ def common_cutoff_barriers(states, q):
     out = {}
     by = {}
     for s in states:
-        if s["N"] != 1000:
+        if s["N"] != 1000 or "_dW" not in s["model"]:
             continue
         fam, dw = s["model"].split("_dW")
         by.setdefault(fam, {})[float(dw)] = s
@@ -304,8 +444,125 @@ def markdown(doc):
                     cells.append(f"{100 * (r['value']['mean'] / e['I_cut']['mean'] - 1):+.1f}+-"
                                  f"{100 * r['value']['se'] / e['I_cut']['mean']:.1f}" if r and math.isfinite(r["value"]["mean"]) else "-")
                 L.append(f"| {s['model']} N{s['N']} | " + " | ".join(cells) + " |")
+        if q == "eta" and any("helfand_eta" in s["quantities"].get(q, {}) for s in doc["states"]):
+            L += helfand_markdown(doc)
         L.append("")
+    L += predictions_markdown(doc.get("barrier9_predictions") or barrier9_predictions(doc["states"]))
     return "\n".join(L) + "\n"
+
+
+def _pm(st, scale=1.0, f=".4f"):
+    return f"{scale * st['mean']:{f}} +- {scale * st['se']:{f}}"
+
+
+def helfand_markdown(doc):
+    L = ["", "## eta: Einstein-Helfand analysis (--helfand)", "",
+         "From the stored running integrals of the traceless molecular stress (patchy/helfand.py). Same "
+         "trajectories as Green-Kubo, so agreement checks the numerics (multiple-tau correlator, integration, "
+         "restarts, mean handling); it is **not** independent statistical confirmation. Differences are "
+         "replica-paired. 'Slope a-b' = least-squares slope of the Helfand mean square over [a, b] "
+         "(intercept free); 'mean removed' = each replica's sample mean stress removed, bridge-corrected. "
+         "The frozen Green-Kubo estimator remains the primary phase-1 estimator.", ""]
+    for s in doc["states"]:
+        h = s["quantities"].get("eta", {}).get("helfand_eta", {})
+        if "skipped" in h:
+            L += [f"* {s['model']} N{s['N']}: skipped ({h['skipped']}).", ""]
+    hs = [s for s in doc["states"] if "estimators" in s["quantities"].get("eta", {}).get("helfand_eta", {})]
+    for s in hs:
+        e = s["quantities"]["eta"]
+        h = e["helfand_eta"]
+        L += [f"### {s['model']} N{s['N']} ({s['replicas']} replicas, t_cut {e['t_cut']:.0f}, t_run {s['t_run']:.0f})", "",
+              "| estimator | eta | minus frozen | relative | z |", "|---|---|---|---|---|"]
+        for r in h["estimators"]:
+            d = r["minus_frozen"]
+            L.append(f"| {r['estimator']} | {_pm(r['value'])} | {_pm(d)} | {100 * d['relative']:+.1f} % | "
+                     + (f"{d['z']:+.1f}" if math.isfinite(d["z"]) else "-") + " |")
+        L += ["", "Green-Kubo running integral against the Helfand local slope at the same lag (the same quantity, "
+              "multiple-tau correlator against exact integrals):", "",
+              "| t | GK I(t) | Helfand local slope | difference |", "|---|---|---|---|"]
+        for c in h["gk_vs_local_slope"]:
+            L.append(f"| {c['t']:.0f} | {_pm(c['gk'])} | {_pm(c['helfand_local_slope'])} | "
+                     f"{100 * c['difference']['relative']:+.2f} +- {100 * c['difference']['se'] / e['I_cut']['mean']:.2f} % |")
+        cu = h["curve"]
+        pick = [i for i, t in enumerate(cu["tau"]) if any(abs(t / x - 1) < 0.08 for x in (1, 3, 10, 30, 100, 300, 1000, 3000))]
+        seen, idx = set(), []
+        for i in pick:
+            k = round(math.log10(cu["tau"][i]) * 2)
+            if k not in seen:
+                seen.add(k)
+                idx.append(i)
+        L += ["", "Helfand curves (replica mean +- SE; full curves in gkcheck.json):", "",
+              "| tau | pref <dG^2> | MSD/2tau | MSD/2tau, mean removed | local slope |", "|---|---|---|---|---|"]
+        for i in idx:
+            L.append(f"| {cu['tau'][i]:.3g} | {cu['msd_raw']['mean'][i]:.4g} | "
+                     f"{cu['coef_raw']['mean'][i]:.4f} +- {cu['coef_raw']['se'][i]:.4f} | "
+                     f"{cu['coef_mr']['mean'][i]:.4f} +- {cu['coef_mr']['se'][i]:.4f} | "
+                     + (f"{cu['local_slope_raw']['mean'][i]:.4f} +- {cu['local_slope_raw']['se'][i]:.4f}"
+                        if math.isfinite(cu["local_slope_raw"]["mean"][i]) else "-") + " |")
+        o, dr, ig = h["offsets"], h["drift"], h["integrity"]
+        L += ["", "Checks:", "",
+              f"* Stress offsets: sample means of the off-diagonal stresses against their expected spread "
+              f"2 int C / t_run: chi^2 = {o['chi2_offdiag']:.1f} on {o['dof']} dof (p = {o['p']:.2f}); diagonal "
+              f"(traceless) ratio observed/expected {o['ratio_diag_mean']:.2f}; first against second half: "
+              f"chi^2 = {o['chi2_halves_offdiag']:.1f} on {o['dof']} dof (p = {o['p_halves']:.2f}). The sample-mean "
+              f"term pref sum w m^2 t at t = 1000 is {_pm(o['offset_term_at_1000'])} (the size of the expected "
+              f"finite-run offset, removed in the 'mean removed' rows).",
+              f"* Energy drift: max |dE| over the run {dr['max_abs_dE_over_run_per_particle']:.2e} per particle "
+              f"(max rate {dr['max_abs_dE_dt_per_particle']:.1e}; energy fluctuation {dr['E_sd_per_particle']:.1e} "
+              f"per particle).",
+              f"* Stored series: spacing {ig['dt']:.3g}, {min(ig['rows'])}-{max(ig['rows'])} rows, "
+              f"{ig['non_uniform_steps']} non-uniform steps; largest increment residual of G against the "
+              f"trapezoid of the stored values {ig['increment_outlier_z_max']:.1f} robust SD "
+              f"({'no restart artefact' if ig['increment_outlier_z_max'] < 30 and ig['non_uniform_steps'] == 0 else 'CHECK: possible restart artefact'}).",
+              ]
+        for k, b in h["blocks"].items():
+            d = b["second_minus_first_half"]
+            L.append(f"* Sampling, slope {k}: SE from replicas {b['replica_se']:.4f}, from 4 blocks per replica "
+                     f"{b['block_se']:.4f}; second minus first half {100 * d['relative']:+.1f} % (z {d['z']:+.1f}).")
+        L.append("")
+    fam = {}
+    for s in hs:
+        if "_dW" not in s["model"]:
+            continue
+        fam.setdefault(s["model"].split("_dW")[0], {})[s["model"].split("_dW")[1]] = s
+    rows = []
+    for f, by in sorted(fam.items()):
+        if "6.5" not in by:
+            continue
+        base = {r["estimator"]: np.asarray(r["per_replica"]) for r in by["6.5"]["quantities"]["eta"]["helfand_eta"]["estimators"]}
+        for dw in sorted(by, key=float):
+            if dw == "6.5":
+                continue
+            other = {r["estimator"]: np.asarray(r["per_replica"]) for r in by[dw]["quantities"]["eta"]["helfand_eta"]["estimators"]}
+            for k in base:
+                if k in other and "mean removed" not in k:
+                    a, b = _stats(other[k]), _stats(base[k])
+                    r_ = a["mean"] / b["mean"] - 1
+                    rows.append((f, dw, k, r_, (1 + r_) * math.hypot(a["se"] / a["mean"], b["se"] / b["mean"])))
+    if rows:
+        L += ["### eta barrier comparison by estimator (I(barrier) / I(6.5) - 1)", "",
+              "The same trajectories enter every row; rows are not independent evidence.", "",
+              "| family | barrier | estimator | difference |", "|---|---|---|---|"]
+        L += [f"| {f} | {dw} | {k} | {100 * r:+.1f} +- {100 * e:.1f} % |" for f, dw, k, r, e in rows]
+        L.append("")
+    return L
+
+
+def predictions_markdown(p):
+    L = ["## Barrier-9 predictions (recorded 2027-01-02, evaluated as recorded)", ""]
+    for k in ("P1", "P2"):
+        L.append(f"* {k}: {p['recorded'][k]}.")
+        r = p.get(k, {})
+        if r.get("status", "pending") == "pending":
+            L.append(f"  Pending ({r.get('missing', 'barrier-9 states')} not finished).")
+        elif k == "P1":
+            L.append(f"  {r['status']}: inverse-variance mean {100 * r['inverse_variance_mean']:+.1f} +- "
+                     f"{100 * r['se']:.1f} % (plain mean {100 * r['plain_mean']:+.1f} %): "
+                     f"{'holds' if r['holds'] else 'FAILS'}.")
+        else:
+            L.append(f"  {r['status']}: pooled {100 * r['pooled']:+.1f} +- {100 * r['se']:.1f} % (z {r['z']:+.1f}): "
+                     f"{'holds' if r['holds'] else 'FAILS'}.")
+    return L + [""]
 
 
 def main(argv=None):
@@ -341,7 +598,8 @@ def main(argv=None):
     doc = {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "git_commit": wf.git_commit(), "skipped_unfinished": skipped,
            "states": states,
            "pooled": {q: {str(m): pooled(states, q, m) for m in (5.0, 10.0)} for q in QUANTITIES},
-           "common_barriers": {q: common_cutoff_barriers(states, q) for q in QUANTITIES}}
+           "common_barriers": {q: common_cutoff_barriers(states, q) for q in QUANTITIES},
+           "barrier9_predictions": barrier9_predictions(states)}
     os.makedirs(a.out, exist_ok=True)
     with open(os.path.join(a.out, "gkcheck.json"), "w") as f:
         json.dump(doc, f, indent=1, default=float)

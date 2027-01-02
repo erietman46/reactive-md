@@ -82,6 +82,51 @@ slow eta contribution grows with the rate of bond formation:
 If either fails, the barrier-6.5 pattern is more likely chance or a general
 cutoff bias.
 
+Operational form, fixed on 2027-01-02 before any barrier-9 data and the Helfand
+results, and evaluated by `gk_check.barrier9_predictions` exactly as written:
+
+* P1: "averaged" is the inverse-variance mean of the three relative changes
+  at 10 t_cut, the headline statistic above; the plain mean is shown too.
+  P1 holds if the point estimate is at most +3 %.
+* P2: the pooled inverse-variance ratio at t = 1000. P2 holds if the point
+  estimate is positive; its z is shown. It is marked provisional until every
+  state of the three families has all its replicas.
+
+## Einstein-Helfand analysis (option C): plan fixed before its results
+
+Approved 2027-01-02 for the D2 family now and for all 12 models once phase 1
+is complete, with the same code (`./full.sh helfand-s3`). The frozen
+Green-Kubo estimator stays the primary phase-1 estimator. Helfand uses the
+same trajectories, so agreement is a check of the numerics, not independent
+statistical confirmation.
+
+* Estimators, per replica, then replica mean +- SE, and paired differences
+  from the frozen value:
+  - Green-Kubo: frozen (t_cut), and fixed cutoffs 300 and 1000.
+  - Helfand slopes of the mean-square integrated stress, over the windows
+    [t_cut, 3 t_cut], [3 t_cut, 10 t_cut], [100, 300], [300, 1000] and
+    [1000, 3000], as far as 0.1 t_run. Each is computed raw and with the
+    sample mean removed (bridge-corrected).
+  - The classical Helfand coefficient MSD/2t at t = 1000 and 3000.
+* Numerics: the Green-Kubo running integral against the Helfand local slope
+  at the same lags (multiple-tau correlator against the exact integrals).
+* Offsets: the sample means of the off-diagonal stresses against their
+  expected spread 2 int C / t_run (chi^2), the diagonal ratio, and first
+  half against second half. Mean-removed and raw slopes are compared.
+* Drift and integrity:
+  - energy drift over the run;
+  - the storage grid;
+  - the increments of G against the stored instantaneous stress, where a
+    restart artefact shows as an outlier above 30 robust SD.
+* Sampling: SE from replicas against SE from 4 blocks per replica, and
+  second half against first half of every replica.
+
+Validated on synthetic stress with a known viscosity, an injected offset and
+an injected restart jump (`tests/test_helfand.py`), and on the local
+nonreactive two-site runs. There, Green-Kubo and the Helfand local slope
+agree to within 0.05-1.2 %, and the mean-square curves and checks behave as
+expected.
+
 ## Options (not applied; for the phase-1 review)
 
 * A (recommended, no approval needed): keep the frozen estimator as the
@@ -91,6 +136,5 @@ cutoff bias.
   primary eta estimator. This changes the frozen criteria and needs
   explicit approval. It costs about 5-10 times the present eta data for the
   same precision, which weighs on the choice of the phase-2 target.
-* C (cheap, now): the cutoff-free Einstein-Helfand estimate for the D2 family
-  on the cluster:
-  `./full.sh gkcheck-s3 --helfand --states D2_dW6.5 D2_dW7 D2_dW8 --out pipeline/results/stage3/gkcheck_helfand`.
+* C (approved 2027-01-02, see the plan above): the Einstein-Helfand analysis,
+  D2 family now, all 12 models after phase 1.

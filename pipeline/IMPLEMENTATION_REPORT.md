@@ -446,6 +446,27 @@ round because it takes the shortest replica as the current length. Tests:
 `tests/test_stage3_campaign.py` (a pilot with a leftover longer target;
 fails on the old code) and `test_an_extension_never_shortens_a_replica`.
 
+**Einstein-Helfand analysis of eta (option C, approved 2027-01-02).**
+`patchy/helfand.py` and `gk_check.py --helfand` (batch job `./full.sh
+helfand-s3`, `pipeline/slurm/gkcheck.sh`) compute, from the stored running
+integrals of the traceless stress:
+* the mean-square curves, window slopes (raw and mean-removed,
+  bridge-corrected) and the classical coefficient;
+* paired comparisons with the frozen Green-Kubo value and the fixed cutoffs
+  300 and 1000;
+* the Green-Kubo integral against the Helfand local slope;
+* stress-offset chi^2 tests, energy drift, storage-grid and restart-artefact
+  checks, and block and half-run sampling checks.
+
+The windows and checks were fixed before any production Helfand result
+(`results/stage3/gkcheck/analysis.md`). The barrier-9 predictions are
+evaluated by `gk_check.barrier9_predictions` as recorded. Tests:
+`tests/test_helfand.py` covers synthetic stress with a known eta, an
+injected offset and jump, and the prediction evaluation with mock barrier-9
+states; the toy campaign covers the rest. The frozen estimator, the
+criteria, the running chain (stage3_next.sh is unchanged) and the phase-2
+budget are unchanged.
+
 **Green-Kubo cutoff check on the cluster (2027-01-02).** `gk_check.py` on
 the 9 finished states (`results/stage3/gkcheck/`, interpretation in
 `analysis.md`): the D2_dW6.5 flag survives leave-one-out; eta rises beyond

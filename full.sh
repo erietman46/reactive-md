@@ -21,7 +21,8 @@
 #                                         # pipeline/gates/stage3_plan.json); stops after phase 1
 #     ./full.sh extend-s3 2               # phase 2 (to 2.5 %), after reviewing phase 1
 #     ./full.sh status-s3 | collect-s3 | cancel-s3
-#     ./full.sh gkcheck-s3 [--helfand] [--states MODEL...]   (read-only Green-Kubo cutoff check)
+#     ./full.sh gkcheck-s3 [--states MODEL...]   (read-only Green-Kubo cutoff check, login node)
+#     ./full.sh helfand-s3 [--states MODEL...] [--out DIR]   (the same with the Einstein-Helfand analysis, batch job)
 #
 # submit-s1 sends one chain of jobs and returns at once:
 #   1. the build of patchy_md on a compute node (BUILD_PARTITION, BUILD_CPUS,
@@ -463,6 +464,17 @@ gkcheck_s3() {  # read-only Green-Kubo cutoff check of the finished Stage-3 stat
     echo "written to pipeline/results/stage3/gkcheck (commit and push it)"
 }
 
+helfand_s3() {  # the same check with the Einstein-Helfand analysis, as a batch job (reads the stress series)
+    local opts j
+    mapfile -t opts < <(common_opts)
+    mkdir -p "$S3/tasks/logs"
+    j=$(sbatch --parsable ${opts[@]+"${opts[@]}"} --partition="$PARTITION" --job-name=patchy_helfand \
+        --time=03:00:00 --ntasks=1 --cpus-per-task=2 --mem-per-cpu=3900M \
+        --output="$S3/tasks/logs/helfand_%j.out" pipeline/slurm/gkcheck.sh --helfand "$@") ||
+        { echo "full.sh: the Helfand job was not accepted" >&2; exit 1; }
+    echo "submitted job $j (log: $S3/tasks/logs/helfand_$j.out); when squeue no longer lists it, commit and push the --out directory"
+}
+
 case ${1:-} in
     submit-s1) shift; submit_s1 "$@" ;;
     resume-s1) resume_s1 ;;
@@ -484,10 +496,11 @@ case ${1:-} in
     cancel-s3) cancel_s3 ;;
     collect-s3) collect_s3 ;;
     gkcheck-s3) shift; gkcheck_s3 "$@" ;;
+    helfand-s3) shift; helfand_s3 "$@" ;;
     *)
         echo "usage: ./full.sh submit-s1 | resume-s1 | extend-s1 | dry-s1 | status-s1 | cancel-s1 | collect-s1 | gate-s1 [--write]" >&2
         echo "       ./full.sh submit-s2 | extend-s2 | status-s2 | cancel-s2 | collect-s2 | gate-s2 [--write]" >&2
-        echo "       ./full.sh submit-s3 | extend-s3 [1|2] | status-s3 | cancel-s3 | collect-s3 | gkcheck-s3 [--helfand] [--states ...]" >&2
+        echo "       ./full.sh submit-s3 | extend-s3 [1|2] | status-s3 | cancel-s3 | collect-s3 | gkcheck-s3 [--states ...] | helfand-s3 [--states ...] [--out DIR]" >&2
         exit 1
         ;;
 esac

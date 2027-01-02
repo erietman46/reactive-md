@@ -346,7 +346,12 @@ read-only, nothing in the campaign changed)**:
   chemistry-free MD baselines (point particles and nonreactive two-site
   monomers, `md-prepare` / `md`). Outcome: the 17–20 % excess of D over the
   sphere reference is the two-site mechanics of the monomer, not an error.
-* `gk_check.py` (`./full.sh gkcheck-s3 [--helfand] [--states ...]`) →
+* `./full.sh helfand-s3 [--states ...] [--out DIR]` runs `gk_check.py
+  --helfand` as a batch job (pipeline/slurm/gkcheck.sh): the Einstein-Helfand
+  analysis of eta (patchy/helfand.py; curves, window slopes, offsets, drift,
+  restart artefacts, blocks) and the evaluation of the recorded barrier-9
+  predictions.
+* `gk_check.py` (`./full.sh gkcheck-s3 [--states ...]`) →
   `results/stage3/gkcheck/gkcheck.md` (run on the cluster, where the
   correlation functions are): the running Green-Kubo integrals of
   every finished state beyond its cutoff, at common cutoffs for all states,

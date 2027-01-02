@@ -93,6 +93,9 @@ def test_toy_campaign(tmp_path):
         if e["converged"]:  # the same cutoff as collect
             assert e["t_cut"] == pytest.approx(s["states"][0]["transport"][q]["t_cut"])
             assert e["multiples"][0]["change"]["mean"] == 0.0
+    if st["quantities"]["eta"]["converged"]:
+        assert "helfand_eta" in st["quantities"]["eta"]
+    assert g["barrier9_predictions"]["P1"]["status"] == "pending"
     assert "Green-Kubo cutoff check" in open(os.path.join(out, "gkcheck.md")).read()
 
 
